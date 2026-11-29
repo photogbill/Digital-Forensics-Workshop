@@ -88,6 +88,14 @@ BY_DESIGN = {
     "media.voiceprint:capability_note":
         "called by capabilities() through getattr on the imported module — "
         "a hook a name walk cannot follow; the capabilities verb reaches it",
+    "faces_export:capability_note":
+        "called by capabilities() through getattr on the imported module — "
+        "a hook a name walk cannot follow; the capabilities verb reaches it",
+    "faces_export:export_set":
+        "ATK's Faces tab (atk/ui/dfw_faces.py) is its surface; a command-line "
+        "verb for face grouping is not planned (it needs ATK's detector)",
+    "faces_export:load_set":
+        "ATK's Faces tab opens a saved set with it; no command-line verb",
 }
 
 

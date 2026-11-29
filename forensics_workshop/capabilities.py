@@ -381,6 +381,17 @@ _TABLE = (
      "confirmed findings, card numbers masked to the last four. Written "
      "inside the case, never overwriting, hashed and recorded in custody. "
      "STIX only if a consumer for it exists."),
+    ("faces", "Face grouping — clustering only, no identification "
+     "(ATK's Faces tab)", 3, "third-party", "forensics_workshop.faces_export",
+     "cv2", "Apache-2.0 AND MIT", "planned",
+     "Built 2026-11-29 in ATK (atk/core/faces_engine.py, atk/ui/dfw_faces.py): "
+     "faces found by OpenCV-zoo YuNet 2023mar (MIT, Shiqi Yu) and embedded by "
+     "SFace 2021dec (Apache-2.0), both ONNX, run offline on the CPU through "
+     "OpenCV (Apache-2.0); grouped by average-linkage cosine distance into "
+     "unnamed PROPOSALS (Person A, B …). No gallery, no enrolment, no name "
+     "field, no 1:N search; embeddings are never exported. InsightFace's "
+     "model packs are NOT used (research-only licence). Models fetched by "
+     "ATK's get_faces.bat; not yet run against the real models."),
     ("timeline", "Super timeline", 4, "native", "", "", "", "planned",
      "The artefacts index already carries every parsed row's time with its "
      "raw value and epoch; a merged, filterable super-timeline view is to "

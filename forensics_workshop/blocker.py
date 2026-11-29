@@ -123,6 +123,8 @@ WRITERS = {
     "artefacts.mobile:_write_file_map": "case",
     "review:_append": "case",
     "report:_write_case_file": "case",
+    # ATK's Faces tab (2026-11-29): a face-grouping set into <case>/reports/
+    "faces_export:_write_new": "case",
     # drive acquisition (acquire.py, 2026-10-29): every write goes into the
     # destination the examiner chose, never a case, never the source's disk;
     # the drive queries are read-only control codes and nothing else.
