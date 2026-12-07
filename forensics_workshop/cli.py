@@ -57,6 +57,7 @@
     python -m forensics_workshop add-archive   CASE ARCHIVE --examiner NAME [--label TEXT]
     python -m forensics_workshop archive       CASE E003 --examiner NAME
     python -m forensics_workshop archive-members CASE E003 --examiner NAME [--problems] [--search TEXT]
+    python -m forensics_workshop android       CASE E003 --examiner NAME [--root PREFIX]
   drive acquisition (2026-10-29) — image a drive to E01 or RAW, verified
     python -m forensics_workshop drives
     python -m forensics_workshop corpus      CASE E001 --examiner NAME [--families image,video,document,text,email] [--deleted] [--path TEXT]
@@ -96,6 +97,7 @@ from . import manifest as _manifest
 from . import verify as _verify
 from . import winartifacts as _win
 from .android import catalogue as _android_cat
+from .android import profile as _android_profile
 from .artefacts import browser as _browser
 from . import archivecase as _arcase
 from .containers import archive as _archive
@@ -1000,6 +1002,22 @@ def cmd_archive_members(args) -> int:
     return 0
 
 
+def _log_to_stderr() -> None:
+    import logging
+    logging.basicConfig(stream=sys.stderr, level=logging.INFO,
+                        format="%(asctime)s %(levelname)s %(name)s: "
+                               "%(message)s")
+
+
+def cmd_android(args) -> int:
+    _log_to_stderr()
+    case = _open(args)
+    prof = _android_profile.build_profile(
+        case, args.evidence, root=args.root, progress=_progress)
+    _print(prof)
+    return 0
+
+
 def cmd_archive_info(args) -> int:
     """A0: list an evidence archive and survey it, reading no member but
     build.prop. Writes nothing; redirect the output to keep it."""
@@ -1477,6 +1495,11 @@ def build_parser() -> argparse.ArgumentParser:
                     help="only members with a problem or a bad CRC")
     am.add_argument("--search", default="")
     am.add_argument("--limit", type=int, default=200)
+    an = with_case("android", cmd_android, "profile an Android extraction "
+                   "(folder or archive): root, level, AFU/BFU, users, device",
+                   evidence=True)
+    an.add_argument("--root", default=None,
+                    help="override the Android root prefix inside the evidence")
 
     vol = sub.add_parser("volume", help="is this volume read-only?")
     vol.add_argument("path")

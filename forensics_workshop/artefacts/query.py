@@ -27,6 +27,7 @@ PARSER_LABELS = {
     "domex": "Documents, pictures and mail files (DOMEX)",
     "browser": "Web browsers",
     "mobile": "Phone backups (iOS)",
+    "android": "Phone extractions (Android)",
     "registry": "Windows registry",
     "lnk": "Shortcuts (LNK)",
     "jumplist": "Jump Lists",

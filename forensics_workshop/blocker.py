@@ -120,6 +120,7 @@ WRITERS = {
     "index:connect": "case",
     "artefacts.browser:_open_working_copy": "case",
     "artefacts.mobile:_open_working_copy": "case",
+    "android.store:open_working_copy": "case",
     "artefacts.mobile:_write_file_map": "case",
     "review:_append": "case",
     "report:_write_case_file": "case",

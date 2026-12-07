@@ -181,7 +181,7 @@ def _users(rel_names) -> dict:
     return {u: sorted(v) for u, v in sorted(found.items(), key=lambda x: int(x[0]))}
 
 
-def _lock_state(rel_names) -> dict:
+def lock_state(rel_names) -> dict:
     """AFU/BFU signs: CE-storage package folder names that look like base64
     are credential-encrypted names (BFU); readable package names mean AFU or
     no FBE. A sign, not a verdict — A2 decides with more evidence."""
@@ -264,7 +264,7 @@ def survey(names, read=None) -> dict:
     log.info("survey: root %r, users %s, %d leads present, %d databases",
              prefix, list(users), sum(1 for x in leads if x["present"]),
              len(dbs))
-    return {"root": root, "users": users, "lock_state": _lock_state(rel),
+    return {"root": root, "users": users, "lock_state": lock_state(rel),
             "top_level": dict(top.most_common()),
             "second_level": dict(second.most_common(60)),
             "app_packages": dict(pkgs.most_common()),
