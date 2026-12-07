@@ -168,6 +168,46 @@ class SurveyRealLayout(TempDirCase):
                        "calllog_shadow.db"), got)
 
 
+class ArchiveSchemas(TempDirCase):
+
+    def test_schemas_from_bytes_with_wal_and_heads(self):
+        """archive-schemas: tables + counts + samples, WAL applied, XML head,
+        over-cap member skipped and recorded. Nothing written."""
+        import androidsynth
+        from forensics_workshop.android import schemas
+        db, wal = androidsynth.sqlite_wal(
+            "CREATE TABLE usage(id INTEGER PRIMARY KEY, pkg TEXT, t INTEGER);",
+            {"usage": [(1, "com.a", 100)]}, {"usage": [(2, "com.b", 200)]})
+        z = self.tmp / "s.zip"
+        with zipfile.ZipFile(z, "w", zipfile.ZIP_DEFLATED) as zf:
+            for n in ("data/system/packages.xml", "data/data/x/y",
+                      "data/system/users/userlist.xml", "system/build.prop"):
+                zf.writestr("Dump/" + n, b"x")
+            base = "Dump/data/data/com.sec.android.sdhms/databases/"
+            zf.writestr(base + "sec_batterystats", db)
+            zf.writestr(base + "sec_batterystats-wal", wal)
+            zf.writestr("Dump/data/system/appops/history/900000.xml",
+                        b"<history><ops beg='0' end='900000'/></history>")
+            zf.writestr("Dump/data/semclipboard/clips.info", b"\x00" * 2048)
+        r = schemas.survey_schemas(z, cap=1 << 20)
+        self.assertEqual(r["root"], "Dump/")
+        got = {m["member"]: m for m in r["members"]}
+        bat = got["data/data/com.sec.android.sdhms/databases/sec_batterystats"]
+        t = bat["sqlite"]["tables"][0]
+        self.assertEqual((t["name"], t["rows"]), ("usage", 2))  # WAL row seen
+        self.assertIn("CREATE TABLE usage", t["create"])
+        self.assertGreater(bat["sqlite"]["wal_pages_applied"], 0)
+        self.assertNotIn("data/data/com.sec.android.sdhms/databases/"
+                         "sec_batterystats-wal", got)
+        self.assertEqual(got["data/system/appops/history/900000.xml"]["head"]
+                         ["kind"], "text")
+        self.assertEqual(got["data/semclipboard/clips.info"]["head"]["kind"],
+                         "binary")
+        self.assertIn("ARCHIVE-SCHEMAS", schemas.as_text(r))
+        small = schemas.survey_schemas(z, cap=64)
+        self.assertTrue(small["skipped"])
+
+
 class ArchiveEvidence(TempDirCase):
 
     def setUp(self):

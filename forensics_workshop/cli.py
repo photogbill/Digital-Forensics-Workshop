@@ -54,6 +54,7 @@
     python -m forensics_workshop hark-stack      CASE --examiner NAME --model-dir DIR --python EXE --ffmpeg EXE [--device auto] [--list]
   phone extractions (DFW_android_ingestion.md)
     python -m forensics_workshop archive-info  ARCHIVE [--members] [--json] [--no-android]
+    python -m forensics_workshop archive-schemas ARCHIVE [--match REGEX ...] [--rows N] [--json]
     python -m forensics_workshop add-archive   CASE ARCHIVE --examiner NAME [--label TEXT]
     python -m forensics_workshop archive       CASE E003 --examiner NAME
     python -m forensics_workshop archive-members CASE E003 --examiner NAME [--problems] [--search TEXT]
@@ -1132,6 +1133,24 @@ def cmd_archive_info(args) -> int:
     return 0
 
 
+def cmd_archive_schemas(args) -> int:
+    """Real schemas of the unparsed databases in a phone ZIP, for writing
+    parsers. Read-only: members into memory, SQLite read from the bytes."""
+    import logging
+    from .android import schemas as _schemas
+    logging.basicConfig(stream=sys.stderr, level=logging.INFO,
+                        format="%(asctime)s %(levelname)s %(name)s: "
+                               "%(message)s")
+    result = _schemas.survey_schemas(
+        args.archive, patterns=args.match or _schemas.DEFAULT_PATTERNS,
+        rows=args.rows, cap=args.cap_mb << 20, root=args.root)
+    if args.json:
+        _print(result)
+    else:
+        print(_schemas.as_text(result))
+    return 0 if result["members"] else 1
+
+
 def cmd_volume(args) -> int:
     _print(blocker.volume_state(args.path).as_dict())
     return 0
@@ -1568,6 +1587,21 @@ def build_parser() -> argparse.ArgumentParser:
     arc.add_argument("--no-android", action="store_true",
                      help="skip the Android survey")
     arc.set_defaults(fn=cmd_archive_info)
+    asc = sub.add_parser("archive-schemas", help="tables, CREATE statements, "
+                         "row counts and sample rows of the not-yet-parsed "
+                         "databases in a phone ZIP (read-only; writes nothing)")
+    asc.add_argument("archive")
+    asc.add_argument("--match", action="append",
+                     help="regex over member names below the Android root "
+                          "(repeatable; default: the A0 unparsed list)")
+    asc.add_argument("--rows", type=int, default=3,
+                     help="sample rows per table (default 3)")
+    asc.add_argument("--cap-mb", type=int, default=256,
+                     help="largest member read into memory, MB")
+    asc.add_argument("--root", default=None,
+                     help="Android root prefix (default: found by markers)")
+    asc.add_argument("--json", action="store_true")
+    asc.set_defaults(fn=cmd_archive_schemas)
     aim = sub.add_parser("android-image", help="describe an Android physical "
                          "image: sparse map, super.img partitions, ext4/F2FS, "
                          "file-based encryption (read-only)")
