@@ -52,6 +52,8 @@
     python -m forensics_workshop hark-list       CASE RUN_ID --examiner NAME [--id HARK_ID]
     python -m forensics_workshop hark-export     CASE RUN_ID HARK_ID --examiner NAME
     python -m forensics_workshop hark-stack      CASE --examiner NAME --model-dir DIR --python EXE --ffmpeg EXE [--device auto] [--list]
+  phone extractions (DFW_android_ingestion.md)
+    python -m forensics_workshop archive-info  ARCHIVE [--members] [--json] [--no-android]
   drive acquisition (2026-10-29) — image a drive to E01 or RAW, verified
     python -m forensics_workshop drives
     python -m forensics_workshop corpus      CASE E001 --examiner NAME [--families image,video,document,text,email] [--deleted] [--path TEXT]
@@ -90,7 +92,9 @@ from . import review as _review
 from . import manifest as _manifest
 from . import verify as _verify
 from . import winartifacts as _win
+from .android import catalogue as _android_cat
 from .artefacts import browser as _browser
+from .containers import archive as _archive
 from .artefacts import mobile as _mobile
 from .artefacts import query as _query
 from .media import restore as _restore
@@ -883,6 +887,111 @@ def cmd_hark_stack(args) -> int:
     return 0
 
 
+def _archive_text(result: dict, survey, members: bool) -> None:
+    s = result["summary"]
+    out = print
+    out("=" * 78)
+    out(f"ARCHIVE-INFO  {s['path']}")
+    out(f"parser {s['parser']}  -  read-only listing, nothing extracted")
+    out("=" * 78)
+    out(f"format {s['format']}   container {s['container_bytes']:,} bytes   "
+        f"zip64 {s['zip64']}")
+    out(f"members {s['members']:,}  (files {s['files']:,}, directories "
+        f"{s['directories']:,})")
+    out(f"uncompressed {s['uncompressed_bytes']:,}   compressed "
+        f"{s['compressed_bytes']:,}")
+    for key in ("methods", "extra_fields", "made_by", "flags", "encrypted",
+                "tail"):
+        out(f"{key}: {json.dumps(s[key], default=str)}")
+    out(f"bytes before first member: {s['bytes_before_first_member']}")
+    out(f"comment: {s['comment']!r}")
+    out(f"DOS time range (LOCAL, zone-less): {s['dos_time_range_local']}")
+    out(f"unreadable members: {s['unreadable_count']}")
+    for n in s["unreadable"][:50]:
+        out(f"    {n}")
+    out(f"name problems: {s['name_problem_count']}")
+    for p in s["name_problems"][:100]:
+        out(f"    {p['name']!r}: {'; '.join(p['problems'])}")
+    out(f"extra-field problems: {len(s['extra_problems'])}")
+    for p in s["extra_problems"][:50]:
+        out(f"    {p['name']}: {'; '.join(p['problems'])}")
+    out("largest files:")
+    for size, name in s["largest"]:
+        out(f"    {size:>15,}  {name}")
+    if survey:
+        out("")
+        out("-" * 78)
+        out("ANDROID SURVEY (leads from plan §5 checked against this listing)")
+        out("-" * 78)
+        out(f"root: {survey['root']['best']!r}")
+        for c in survey["root"]["candidates"]:
+            out(f"    score {c['score']:>3}  {c['prefix']!r}  {c['markers']}")
+        out(f"users: {json.dumps(survey['users'])}")
+        out(f"lock state: {json.dumps(survey['lock_state'])}")
+        for name, props in survey["build_props"].items():
+            out(f"build.prop {name}:")
+            for k, v in props.items():
+                out(f"    {k} = {v}")
+        out("top level: " + json.dumps(survey["top_level"]))
+        out("second level:")
+        for k, v in survey["second_level"].items():
+            out(f"    {v:>8,}  {k}")
+        out("leads (Y = at the plan's path; ~ = same file name elsewhere):")
+        for x in survey["leads"]:
+            mark = "Y" if x["present"] else ("~" if x["same_name_elsewhere"]
+                                             else "-")
+            extra = (f"  ({x['members_under']} members)"
+                     if x["lead"].endswith("/") and x["present"] else "")
+            out(f"  {mark} {x['section']} {x['what']:<24} {x['lead']}{extra}")
+            for e in x["same_name_elsewhere"]:
+                out(f"        found at: {e}")
+        out(f"app packages under data/data ({len(survey['app_packages'])}):")
+        for k, v in survey["app_packages"].items():
+            out(f"    {v:>7,}  {k}")
+        out(f"databases ({len(survey['databases'])}):")
+        for d in survey["databases"]:
+            out(f"    {d}")
+    if members:
+        out("")
+        out("-" * 78)
+        out("MEMBERS  size | compressed | method | enc | crc32 | DOS local | "
+            "precise times | mode | name")
+        out("-" * 78)
+        for m in result["members"]:
+            pt = json.dumps(m.precise_times, default=str) if m.precise_times \
+                else ""
+            out(f"{m.size}|{m.compressed}|{m.method}|{m.encrypted}|{m.crc32}|"
+                f"{m.dos_time_local}|{pt}|{m.posix_mode}|{m.name}")
+
+
+def cmd_archive_info(args) -> int:
+    """A0: list an evidence archive and survey it, reading no member but
+    build.prop. Writes nothing; redirect the output to keep it."""
+    import logging
+    import time
+    logging.basicConfig(stream=sys.stderr, level=logging.INFO,
+                        format="%(asctime)s %(levelname)s %(name)s: "
+                               "%(message)s")
+    t0 = time.monotonic()
+    result = _archive.describe_archive(args.archive)
+    survey = None
+    if not args.no_android:
+        reader = None
+        if result["summary"]["format"] == "zip":
+            def reader(name):
+                return _archive.read_member(args.archive, name, cap=4 << 20)
+        survey = _android_cat.survey((m.name for m in result["members"]),
+                                     read=reader)
+    if args.json:
+        _print({"summary": result["summary"], "android": survey,
+                "members": ([m.as_dict() for m in result["members"]]
+                            if args.members else None)})
+    else:
+        _archive_text(result, survey, args.members)
+    _progress(f"archive-info done in {time.monotonic() - t0:.1f}s")
+    return 0
+
+
 def cmd_volume(args) -> int:
     _print(blocker.volume_state(args.path).as_dict())
     return 0
@@ -1308,6 +1417,17 @@ def build_parser() -> argparse.ArgumentParser:
     aq.add_argument("--plan-only", action="store_true",
                     help="check everything and say what would happen")
     aq.set_defaults(fn=cmd_acquire)
+
+    arc = sub.add_parser("archive-info", help="list a phone extraction ZIP/"
+                         "TAR without extracting it, and survey it for "
+                         "Android artefacts (read-only; writes nothing)")
+    arc.add_argument("archive")
+    arc.add_argument("--members", action="store_true",
+                     help="also print every member, one per line")
+    arc.add_argument("--json", action="store_true")
+    arc.add_argument("--no-android", action="store_true",
+                     help="skip the Android survey")
+    arc.set_defaults(fn=cmd_archive_info)
 
     vol = sub.add_parser("volume", help="is this volume read-only?")
     vol.add_argument("path")

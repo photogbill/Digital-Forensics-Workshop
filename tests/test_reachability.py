@@ -70,8 +70,6 @@ BY_DESIGN = {
     "timeutil:from_ns": "for a host rendering stat nanoseconds (ATK's pages)",
     "image:RegionFile.seekable":
         "the file-object protocol; called by zipfile inside the stdlib",
-    "image:RegionFile.tell":
-        "the file-object protocol; called by zipfile inside the stdlib",
     "corpus:read_item":
         "ATK's model hunts read an item's bytes into memory; the command "
         "line has no model to hand them to (corpus lists what they would read)",
