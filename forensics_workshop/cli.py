@@ -62,6 +62,7 @@
     python -m forensics_workshop android-artefacts CASE E003 --examiner NAME [--kind sms] [--user 0] [--search TEXT] [--provenance wal]
     python -m forensics_workshop android-unparsed  CASE E003 --examiner NAME
     python -m forensics_workshop recover-sqlite CASE E001 --examiner NAME [--path TEXT]
+    python -m forensics_workshop android-image IMAGE   (sparse / super.img / ext4 / F2FS: read-only description)
   drive acquisition (2026-10-29) — image a drive to E01 or RAW, verified
     python -m forensics_workshop drives
     python -m forensics_workshop corpus      CASE E001 --examiner NAME [--families image,video,document,text,email] [--deleted] [--path TEXT]
@@ -106,6 +107,7 @@ from .android import artefacts as _android
 from .artefacts import browser as _browser
 from . import archivecase as _arcase
 from . import recovercase as _recover
+from .containers import android_image as _aimage
 from .containers import archive as _archive
 from .artefacts import mobile as _mobile
 from .artefacts import query as _query
@@ -1094,6 +1096,12 @@ def cmd_recover_sqlite(args) -> int:
     return 0
 
 
+def cmd_android_image(args) -> int:
+    _log_to_stderr()
+    _print(_aimage.describe(args.image))
+    return 0
+
+
 def cmd_archive_info(args) -> int:
     """A0: list an evidence archive and survey it, reading no member but
     build.prop. Writes nothing; redirect the output to keep it."""
@@ -1558,6 +1566,11 @@ def build_parser() -> argparse.ArgumentParser:
     arc.add_argument("--no-android", action="store_true",
                      help="skip the Android survey")
     arc.set_defaults(fn=cmd_archive_info)
+    aim = sub.add_parser("android-image", help="describe an Android physical "
+                         "image: sparse map, super.img partitions, ext4/F2FS, "
+                         "file-based encryption (read-only)")
+    aim.add_argument("image")
+    aim.set_defaults(fn=cmd_android_image)
     aa = with_case("add-archive", cmd_add_archive, "register a phone "
                    "extraction ZIP/TAR as evidence (never extracted)")
     aa.add_argument("archive")
