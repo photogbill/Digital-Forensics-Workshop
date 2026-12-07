@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: LicenseRef-All-Rights-Reserved
 """A8 for Android: deleted-record recovery over every database the other
-groups parsed in this run (or, when run alone, over every database in the
-extraction). Rows are parser `android`, artefact `recovered-row`, with
+groups parsed in this run AND every other SQLite file in the extraction. Rows are parser `android`, artefact `recovered-row`, with
 provenance `recovered` (freeblock / unallocated / freelist), `wal-history`
 (a version only the WAL — or the main-file page it replaced — still holds)
 or `journal`."""
@@ -21,13 +20,14 @@ log = logging.getLogger(__name__)
 
 def run_recover(run: Run, progress=None) -> None:
     ctx = run.ctx
-    dbs = list(dict.fromkeys(run.databases))
-    if not dbs:
-        with _index.session(ctx.case.root) as conn:
-            dbs = [ctx.rel(r[0]) for r in conn.execute(
-                "SELECT relpath FROM files WHERE evidence_id = ? AND kind = "
-                "'file' AND type_id = 'sqlite' AND relpath LIKE ?",
-                (ctx.evidence_id, ctx.root + "%"))]
+    # every database the parsers read, then every other SQLite file under the
+    # root — deleted rows in an app nobody parses still matter
+    with _index.session(ctx.case.root) as conn:
+        every = [ctx.rel(r[0]) for r in conn.execute(
+            "SELECT relpath FROM files WHERE evidence_id = ? AND kind = "
+            "'file' AND type_id = 'sqlite' AND relpath LIKE ?",
+            (ctx.evidence_id, ctx.root + "%"))]
+    dbs = list(dict.fromkeys(list(run.databases) + every))
     for n, rel in enumerate(dbs, 1):
         if progress:
             progress(f"recover: {n} of {len(dbs)} — {rel}")

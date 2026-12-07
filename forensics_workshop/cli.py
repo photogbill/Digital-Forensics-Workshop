@@ -1058,7 +1058,8 @@ def cmd_android_artefacts(args) -> int:
     case = _open(args)
     rows, total = _android.list_android(
         case, args.evidence, artefact=args.kind, user=args.user,
-        search=args.search, provenance=args.provenance, limit=args.limit)
+        search=args.search, provenance=args.provenance, day=args.day,
+        limit=args.limit)
     for r in rows:
         print(f"{r['at_utc'] or '(no time)':28} {r['provenance']:11} "
               f"{r['profile'] or '':8} {r['artefact']:18} "
@@ -1067,6 +1068,9 @@ def cmd_android_artefacts(args) -> int:
     print(f"\n{len(rows)} shown of {total}")
     if not args.kind:
         print(json.dumps(_android.counts(case, args.evidence), indent=1))
+    if args.days:
+        for day, n in _android.days(case, args.evidence):
+            print(f"{day}  {n:,}")
     return 0
 
 
@@ -1587,6 +1591,9 @@ def build_parser() -> argparse.ArgumentParser:
     aar.add_argument("--search", default="")
     aar.add_argument("--provenance", default="")
     aar.add_argument("--limit", type=int, default=200)
+    aar.add_argument("--day", default="", help="YYYY-MM-DD (UTC)")
+    aar.add_argument("--days", action="store_true",
+                     help="also list the days that have rows")
     rs = with_case("recover-sqlite", cmd_recover_sqlite, "recover deleted "
                    "SQLite records (freeblocks, freelist, WAL history, "
                    "journal) from a folder's or archive's databases",

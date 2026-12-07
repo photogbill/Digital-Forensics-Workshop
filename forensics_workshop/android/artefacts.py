@@ -151,19 +151,32 @@ ARTEFACT_KINDS = (
 
 
 def list_android(case, evidence_id: str, *, artefact: str = "",
-                 user: str = "", search: str = "", provenance: str = "",
-                 limit: int = 200) -> tuple[list, int]:
-    where = ["evidence_id = ?", "parser = 'android'"]
-    params: list = [evidence_id]
-    if artefact:
-        where.append("artefact = ?")
-        params.append(artefact)
+                 kinds=(), parsers=("android",), user: str = "",
+                 search: str = "", provenance: str = "", day: str = "",
+                 geo_only: bool = False, limit: int = 200
+                 ) -> tuple[list, int]:
+    """Parsed rows of one phone extraction. `kinds` filters by several
+    artefact kinds at once (a page tab); `parsers` adds the browser parser's
+    rows or the recovery and UFDR rows; `day` = YYYY-MM-DD (UTC)."""
+    where = ["evidence_id = ?",
+             f"parser IN ({', '.join('?' for _ in parsers)})"]
+    params: list = [evidence_id, *parsers]
+    wanted = [artefact] if artefact else list(kinds)
+    if wanted:
+        where.append(f"artefact IN ({', '.join('?' for _ in wanted)})")
+        params += wanted
     if user:
         where.append("profile = ?")
         params.append(f"user {user}")
     if provenance:
         where.append("provenance = ?")
         params.append(provenance)
+    if day:
+        where.append("at_utc LIKE ?")
+        params.append(f"{day}%")
+    if geo_only:
+        where.append("detail_json LIKE ?")
+        params.append('%"geo":%')
     if search:
         like = f"%{search}%"
         where.append("(title LIKE ? OR value LIKE ? OR url LIKE ? OR "
@@ -177,6 +190,20 @@ def list_android(case, evidence_id: str, *, artefact: str = "",
             f"SELECT * FROM artefacts WHERE {w} ORDER BY at_utc IS NULL, "
             f"at_utc, id LIMIT ?", (*params, limit))]
     return rows, total
+
+
+def days(case, evidence_id: str, kinds=()) -> list:
+    """The UTC dates that have rows (newest first) — the Activity day strip."""
+    where, params = ["evidence_id = ?", "parser = 'android'",
+                     "at_utc IS NOT NULL"], [evidence_id]
+    if kinds:
+        where.append(f"artefact IN ({', '.join('?' for _ in kinds)})")
+        params += list(kinds)
+    with _index.session(case.root) as conn:
+        return [(r[0], r[1]) for r in conn.execute(
+            f"SELECT substr(at_utc, 1, 10) AS d, COUNT(*) FROM artefacts "
+            f"WHERE {' AND '.join(where)} GROUP BY d ORDER BY d DESC",
+            params)]
 
 
 def counts(case, evidence_id: str) -> dict:

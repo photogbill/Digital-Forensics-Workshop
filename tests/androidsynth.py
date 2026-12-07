@@ -18,6 +18,13 @@ from forensics_workshop import protobuf as pb
 from forensics_workshop.android import abx
 
 PREFIX = "Samsung Galaxy/Dump/"
+
+
+def _scratch() -> Path:
+    """The engine repo's own scratch folder (never C:\\ or the profile)."""
+    d = Path(__file__).resolve().parent.parent / "test_tmp"
+    d.mkdir(exist_ok=True)
+    return d
 T0 = 1_700_000_000_000            # 2023-11-14T22:13:20Z, in ms
 
 
@@ -40,8 +47,7 @@ def _user(uid, name, utype, flags, created=T0 - 86_400_000):
 def sqlite_bytes(script: str, rows: dict | None = None) -> bytes:
     """Run `script` (DDL) and insert `rows` {table: [tuple, …]} in a fresh
     database; return its bytes (rollback journal mode, no sidecars)."""
-    with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent.parent
-                                     / "test_tmp") as d:
+    with tempfile.TemporaryDirectory(dir=_scratch()) as d:
         p = Path(d) / "x.db"
         conn = sqlite3.connect(p)
         conn.executescript(script)
@@ -57,8 +63,7 @@ def sqlite_bytes(script: str, rows: dict | None = None) -> bytes:
 def sqlite_wal(script: str, rows: dict, wal_rows: dict) -> tuple:
     """A database whose `wal_rows` exist ONLY in its write-ahead log.
     Returns (db bytes, wal bytes)."""
-    with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent.parent
-                                     / "test_tmp") as d:
+    with tempfile.TemporaryDirectory(dir=_scratch()) as d:
         p = Path(d) / "x.db"
         conn = sqlite3.connect(p)
         conn.execute("PRAGMA journal_mode=WAL")
@@ -185,8 +190,7 @@ def recover_files() -> dict:
     edited one note."""
     import os
     import sqlite3 as sq
-    d = Path(__file__).resolve().parent.parent / "test_tmp"
-    with tempfile.TemporaryDirectory(dir=d) as tmp:
+    with tempfile.TemporaryDirectory(dir=_scratch()) as tmp:
         p = Path(tmp) / "notes.db"
         c = sq.connect(p)
         c.execute("PRAGMA secure_delete=OFF")
