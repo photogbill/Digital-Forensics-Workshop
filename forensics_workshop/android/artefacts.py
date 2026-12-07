@@ -78,7 +78,7 @@ def parse_android(case, evidence_id: str, *, groups=DEFAULT_GROUPS,
                 log.warning("group %s unavailable: %s", g, exc)
                 continue
             try:
-                getattr(module, fn)(run, progress=progress)
+                _call_group(g, module, run, progress)
             except Cancelled:
                 raise
             except Exception as exc:          # noqa: BLE001 - one group only
@@ -108,6 +108,23 @@ def parse_android(case, evidence_id: str, *, groups=DEFAULT_GROUPS,
                                 "found_not_parsed": len(run.not_parsed),
                                 "locked": len(run.locked)})
     return summary
+
+
+def _call_group(group, module, run, progress) -> None:
+    """Spelled out, so every group's entry point is visible to a reader (and
+    to the reachability ratchet) — the modules are still imported lazily."""
+    if group == "system":
+        module.run_system(run, progress=progress)
+    elif group == "comms":
+        module.run_comms(run, progress=progress)
+    elif group == "life":
+        module.run_life(run, progress=progress)
+    elif group == "web":
+        module.run_web(run, progress=progress)
+    elif group == "apps":
+        module.run_apps(run, progress=progress)
+    elif group == "recover":
+        module.run_recover(run, progress=progress)
 
 
 def last_run(case, evidence_id: str) -> dict | None:

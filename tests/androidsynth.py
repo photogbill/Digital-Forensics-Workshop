@@ -118,6 +118,89 @@ def files() -> dict:
     f["data/user_de/150/com.android.settings/x"] = b"x"
     f.update(system_files())
     f.update(comms_files())
+    f.update(life_files())
+    return f
+
+
+def _jpeg_with_gps(lat=40.7, lon=-74.0) -> bytes:
+    """A minimal JPEG with an EXIF APP1 holding Make and a GPS IFD."""
+    import struct
+    def rat(v):
+        d = int(abs(v)); m = int((abs(v) - d) * 60)
+        s_ = round(((abs(v) - d) * 60 - m) * 60 * 100)
+        return struct.pack(">IIIIII", d, 1, m, 1, s_, 100)
+    # TIFF big-endian: IFD0 with Make + GPS pointer; GPS IFD with 4 entries
+    make = b"samsung\x00"
+    ifd0_off = 8
+    ifd0_n = 2
+    ifd0_size = 2 + ifd0_n * 12 + 4
+    make_off = ifd0_off + ifd0_size
+    gps_off = make_off + len(make)
+    gps_n = 4
+    gps_size = 2 + gps_n * 12 + 4
+    lat_off = gps_off + gps_size
+    lon_off = lat_off + 24
+    t = b"MM\x00*" + struct.pack(">I", ifd0_off)
+    t += struct.pack(">H", ifd0_n)
+    t += struct.pack(">HHII", 0x010F, 2, len(make), make_off)
+    t += struct.pack(">HHII", 0x8825, 4, 1, gps_off)
+    t += struct.pack(">I", 0) + make
+    t += struct.pack(">H", gps_n)
+    t += struct.pack(">HHI", 1, 2, 2) + (b"N\x00" if lat >= 0 else b"S\x00") + b"\x00\x00"
+    t += struct.pack(">HHII", 2, 5, 3, lat_off)
+    t += struct.pack(">HHI", 3, 2, 2) + (b"E\x00" if lon >= 0 else b"W\x00") + b"\x00\x00"
+    t += struct.pack(">HHII", 4, 5, 3, lon_off)
+    t += struct.pack(">I", 0) + rat(lat) + rat(lon)
+    app1 = b"Exif\x00\x00" + t
+    return (b"\xff\xd8\xff\xe1" + struct.pack(">H", len(app1) + 2) + app1
+            + b"\xff\xd9")
+
+
+def life_files() -> dict:
+    """A6 fixtures."""
+    f: dict = {}
+    mapping = pb.enc_field(2, pb.enc_field(1, 1) + pb.enc_field(
+        2, "com.whatsapp") + pb.enc_field(2, "com.whatsapp.HomeActivity"))
+    f["data/system/usagestats/0/mappings"] = mapping
+    ev1 = (pb.enc_field(1, 1) + pb.enc_field(2, 1) + pb.enc_field(3, 1000)
+           + pb.enc_field(5, 1))
+    ev2 = pb.enc_field(3, 2000) + pb.enc_field(5, 18)      # unlocked
+    f["data/system/usagestats/0/daily/1700000000000"] = (
+        pb.enc_field(1, 86_400_000) + pb.enc_field(22, ev1)
+        + pb.enc_field(22, ev2))
+    f["data/system_ce/0/recent_tasks/12_task.xml"] = (
+        b"<task task_id='12' real_activity='com.whatsapp/.HomeActivity' "
+        b"last_time_moved='1700000003000'/>")
+    f["data/system_ce/0/snapshots/12.jpg"] = b"\xff\xd8\xff\xe0snap"
+    f["data/data/com.android.providers.media.module/databases/external.db"] = \
+        sqlite_bytes(
+            "CREATE TABLE files (_id INTEGER PRIMARY KEY, _data TEXT, "
+            "_display_name TEXT, _size INTEGER, mime_type TEXT, date_added "
+            "INTEGER, datetaken INTEGER, owner_package_name TEXT, is_trashed "
+            "INTEGER, date_expires INTEGER);",
+            {"files": [
+                (1, "/storage/emulated/0/DCIM/Camera/20231114_120000.jpg",
+                 "20231114_120000.jpg", 4, "image/jpeg", T0 // 1000, T0,
+                 "com.sec.android.app.camera", 0, None),
+                (2, "/storage/emulated/0/DCIM/Camera/.trashed-1700600000-gone.jpg",
+                 "gone.jpg", 900, "image/jpeg", T0 // 1000, T0 - 5000,
+                 "com.sec.android.app.camera", 1, T0 // 1000 + 2_592_000)]})
+    f["data/media/0/DCIM/Camera/IMG_GPS.jpg"] = _jpeg_with_gps()
+    f["data/media/0/DCIM/.thumbnails/1.jpg"] = b"\xff\xd8thumb"
+    f["data/data/com.google.android.apps.maps/databases/da_destination_history"] = \
+        sqlite_bytes(
+            "CREATE TABLE destination_history (time INTEGER, dest_lat INTEGER,"
+            " dest_lng INTEGER, dest_title TEXT, dest_address TEXT);",
+            {"destination_history": [(T0, 40712776, -74005974, "City Hall",
+                                      "New York, NY")]})
+    f["data/data/com.google.android.apps.maps/files/odlh/timeline.bin"] = \
+        b"\x8a" * 64
+    f["data/data/com.google.android.inputmethod.latin/databases/"
+      "gboard_clipboard.db"] = sqlite_bytes(
+        "CREATE TABLE clips (_id INTEGER PRIMARY KEY, text TEXT, "
+        "timestamp INTEGER);",
+        {"clips": [(1, "4471 Harbor Rd", T0 + 9000)]})
+    f["data/system/batterystats.bin"] = b"\x00" * 16
     return f
 
 

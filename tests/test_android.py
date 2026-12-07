@@ -154,3 +154,36 @@ class Comms(AndroidCase):
         self.assertIn("4471", n["value"])
         self.assertTrue(any(r["detail"].get("recording")
                             for r in self.rows("call")))
+
+
+class Life(AndroidCase):
+
+    def test_life_group(self):
+        from forensics_workshop.android import artefacts
+        out = artefacts.parse_android(self.case, self.eid, groups=["life"])
+        self.assertFalse(out["groups_failed"], out["groups_failed"])
+        ev = {r["value"]: r for r in self.rows("usage-event")}
+        fg = ev["activity-resumed (foreground)"]
+        self.assertEqual(fg["title"], "com.whatsapp")
+        self.assertEqual(fg["at_raw"], 1_700_000_001_000)
+        self.assertIn("offset", fg["detail"]["time_basis"])
+        self.assertIn("keyguard-hidden (unlocked)", ev)
+        task = self.rows("recent-task")[0]
+        self.assertEqual(task["title"], "com.whatsapp/.HomeActivity")
+        self.assertTrue(self.rows("task-snapshot"))
+        media = {r["title"]: r for r in self.rows("media")}
+        self.assertTrue(media["20231114_120000.jpg"]["detail"]
+                        ["present_in_extraction"])
+        trash = self.rows("media-trash")[0]
+        self.assertIn("not in this extraction", trash["detail"]["absence"])
+        gps = media["IMG_GPS.jpg"]["detail"]["geo"]
+        self.assertAlmostEqual(gps["lat"], 40.7, places=2)
+        self.assertAlmostEqual(gps["lon"], -74.0, places=2)
+        place = self.rows("place")[0]
+        self.assertEqual(place["title"], "City Hall")
+        self.assertAlmostEqual(place["detail"]["geo"]["lat"], 40.712776)
+        self.assertTrue(self.rows("thumbnail"))
+        self.assertEqual(self.rows("clipboard")[0]["value"], "4471 Harbor Rd")
+        self.assertTrue(any("Timeline" in x["source"] for x in out["locked"]))
+        self.assertTrue(any("batterystats" in x["source"]
+                            for x in out["found_not_parsed"]))

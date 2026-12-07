@@ -85,6 +85,11 @@ class FolderTree(Tree):
     def copy(self, relpath: str, dest):
         return copy_evidence_to_case(self.case, self._path(relpath), dest)
 
+    def head(self, relpath: str, n: int) -> bytes:
+        """The first `n` bytes only (EXIF, magic numbers)."""
+        with blocker.open_evidence(self._path(relpath)) as fh:
+            return fh.read(n)
+
 
 class ArchiveTree(Tree):
     kind = "archive"
@@ -96,6 +101,12 @@ class ArchiveTree(Tree):
     def copy(self, relpath: str, dest):
         from .archivecase import copy_member
         return copy_member(self.case, self.evidence_id, relpath, dest)
+
+    def head(self, relpath: str, n: int) -> bytes:
+        """The first `n` bytes only — the rest of the member is not inflated."""
+        from .archivecase import member_chunks
+        return b"".join(member_chunks(self.case, self.evidence_id, relpath,
+                                      limit=n))
 
 
 def open_tree(case, evidence_id: str) -> Tree:

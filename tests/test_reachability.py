@@ -92,6 +92,17 @@ BY_DESIGN = {
     "faces_export:export_set":
         "ATK's Faces tab (atk/ui/dfw_faces.py) is its surface; a command-line "
         "verb for face grouping is not planned (it needs ATK's detector)",
+    "protobuf:enc_field":
+        "writes protobuf for synthetic fixtures (tests/androidsynth.py); "
+        "the engine never writes protobuf",
+    "protobuf:enc_varint":
+        "writes protobuf for synthetic fixtures (tests/androidsynth.py)",
+    "protobuf:zigzag":
+        "the sint32/sint64 decoder of the wire reader's API; no schema the "
+        "Android parsers read uses sint fields yet (A9 app payloads may)",
+    "protobuf:get_double":
+        "the double/float accessor of the wire reader's API; for A9 app "
+        "payloads (coordinates in Maps/Google protobufs)",
     "faces_export:load_set":
         "ATK's Faces tab opens a saved set with it; no command-line verb",
 }
