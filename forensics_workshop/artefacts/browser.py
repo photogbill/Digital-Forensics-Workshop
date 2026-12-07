@@ -50,7 +50,7 @@ from pathlib import Path, PurePosixPath
 from .. import blocker
 from .. import index as _index
 from ..errors import Cancelled, EvidenceError
-from ..extract import copy_evidence_to_case, copy_within_case, safe_relpath
+from ..extract import copy_within_case, safe_relpath
 from ..ingest import explain_oserror
 from ..manifest import lookup
 from ..timeutil import decode, infer_unix_unit, utc_now
@@ -80,6 +80,21 @@ BROWSER_PATHS = (
     ("librewolf", "LibreWolf"),
     ("waterfox", "Waterfox"),
     ("thunderbird", "Mozilla Thunderbird"),
+    # Android packages (DFW_android_ingestion.md A7) — the app sandbox names
+    ("/com.android.chrome/", "Google Chrome (Android)"),
+    ("/com.chrome.beta/", "Chrome Beta (Android)"),
+    ("/com.sec.android.app.sbrowser", "Samsung Internet"),
+    ("/com.microsoft.emmx/", "Microsoft Edge (Android)"),
+    ("/com.brave.browser/", "Brave (Android)"),
+    ("/com.opera.browser/", "Opera (Android)"),
+    ("/com.opera.mini.native/", "Opera Mini"),
+    ("/com.vivaldi.browser/", "Vivaldi (Android)"),
+    ("/com.duckduckgo.mobile.android/", "DuckDuckGo"),
+    ("/com.kiwibrowser.browser/", "Kiwi"),
+    ("/org.mozilla.firefox/", "Firefox (Android)"),
+    ("/org.mozilla.fenix/", "Firefox Nightly/Fenix"),
+    ("/org.mozilla.focus/", "Firefox Focus"),
+    ("/org.torproject.torbrowser/", "Tor Browser (Android)"),
 )
 
 CHROMIUM_TRANSITIONS = {
@@ -121,6 +136,10 @@ def browser_from_path(relpath: str) -> tuple[str, str, str]:
     for fragment, name in BROWSER_PATHS:
         if fragment in lowered:
             return name, "path", profile
+    if "/app_webview/" in lowered:
+        # an app's embedded browser: name it by the app that owns it
+        m = [p for p in parts if p.count(".") >= 2]
+        return f"WebView ({m[0] if m else 'unknown app'})", "path", profile
     return "unidentified", "none", profile
 
 
@@ -497,9 +516,9 @@ def _parse_copy(case, path, kind, problems):
 
 def process_source(case, evidence_id: str, run_id: str, n: int,
                    cand: Candidate) -> SourceResult:
-    item = case.evidence_item(evidence_id)
+    from ..evtree import open_tree
+    tree = open_tree(case, evidence_id)      # a folder or an archive
     rel = safe_relpath(cand.relpath)
-    src = Path(item.source).joinpath(*rel.parts)
     result = SourceResult(rel.as_posix(), None, cand.expected)
     result.browser, result.browser_basis, result.profile = browser_from_path(
         rel.as_posix())
@@ -510,8 +529,8 @@ def process_source(case, evidence_id: str, run_id: str, n: int,
     result.working_copy = os.fspath(work)
     copied: dict = {}
     try:
-        h = copy_evidence_to_case(case, src, merged_db)
-    except OSError as exc:
+        h = tree.copy(rel.as_posix(), merged_db)
+    except (OSError, EvidenceError) as exc:
         result.problems.append(f"could not copy: {explain_oserror(exc)}")
         return result
     copied[rel.as_posix()] = h.as_dict()
@@ -520,13 +539,12 @@ def process_source(case, evidence_id: str, run_id: str, n: int,
     result.matches_manifest = (None if not row or not row["sha256"]
                                else row["sha256"] == h.sha256)
     for suffix in SIDECARS:
-        side = src.with_name(src.name + suffix)
-        if not side.is_file():
+        side = rel.as_posix() + suffix
+        if not tree.exists(side):
             continue
         try:
-            sh = copy_evidence_to_case(case, side,
-                                       merged_db.with_name(rel.name + suffix))
-        except OSError as exc:
+            sh = tree.copy(side, merged_db.with_name(rel.name + suffix))
+        except (OSError, EvidenceError) as exc:
             result.problems.append(f"{suffix} present but could not be copied: "
                                    f"{explain_oserror(exc)}")
             continue
@@ -598,7 +616,9 @@ def extract_browser_artefacts(case, evidence_id: str, *,
     summary = BrowserSummary(evidence_id, uuid.uuid4().hex[:12], "running",
                              started_at=utc_now())
     candidates = discover(case, evidence_id, all_sqlite=all_sqlite)
-    if not candidates and not case.custody.last("ingest.completed", evidence_id):
+    if not candidates and not (case.custody.last("ingest.completed", evidence_id)
+                               or case.custody.last("archive.completed",
+                                                    evidence_id)):
         raise EvidenceError(
             f"{evidence_id} has not been ingested yet. Browser databases are "
             "found through the manifest, so ingest the folder first.")

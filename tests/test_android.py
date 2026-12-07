@@ -187,3 +187,37 @@ class Life(AndroidCase):
         self.assertTrue(any("Timeline" in x["source"] for x in out["locked"]))
         self.assertTrue(any("batterystats" in x["source"]
                             for x in out["found_not_parsed"]))
+
+
+class Web(AndroidCase):
+
+    def test_web_group(self):
+        from forensics_workshop import leveldb, snappy
+        from forensics_workshop.android import artefacts
+        # snappy copy elements (literal "abcd" + copy offset 4 len 4)
+        self.assertEqual(snappy.decompress(b"\x08\x0cabcd\x01\x04"),
+                         b"abcdabcd")
+        with self.assertRaises(snappy.SnappyError):
+            snappy.decompress(b"\x08\x0cabcd\x01\x09")
+        out = artefacts.parse_android(self.case, self.eid, groups=["web"])
+        self.assertFalse(out["groups_failed"], out["groups_failed"])
+        with __import__("forensics_workshop").index.session(
+                self.case.root) as conn:
+            visits = [dict(r) for r in conn.execute(
+                "SELECT * FROM artefacts WHERE parser = 'browser' AND "
+                "artefact = 'visit'")]
+        self.assertEqual(visits[0]["url"], "https://tides.example/harbor")
+        self.assertEqual(visits[0]["browser"], "Google Chrome (Android)")
+        login = self.rows("login-site")[0]
+        self.assertEqual(login["value"], "bill")
+        self.assertNotIn("secret", login["detail_json"])
+        ls = self.rows("local-storage")
+        by = {(r["title"], r["provenance"]): r for r in ls}
+        self.assertEqual(by[("draft", "db")]["value"], "see you at 7")
+        self.assertEqual(by[("draft", "superseded")]["value"], "see you at 6")
+        self.assertIn(("secret", "deleted-key"), by)
+        old = [r for r in ls if r["value"] == "burn this"]
+        self.assertEqual(old[0]["provenance"], "superseded",
+                         "the value from before the delete is still shown")
+        self.assertTrue(any("SNSS" in x["why"]
+                            for x in out["found_not_parsed"]))

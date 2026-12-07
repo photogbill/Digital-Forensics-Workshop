@@ -119,6 +119,42 @@ def files() -> dict:
     f.update(system_files())
     f.update(comms_files())
     f.update(life_files())
+    f.update(web_files())
+    return f
+
+
+def web_files() -> dict:
+    """A7 fixtures: Chrome History, Login Data, Local Storage (LevelDB)."""
+    from forensics_workshop import leveldb
+    f: dict = {}
+    base = "data/data/com.android.chrome/app_chrome/Default/"
+    f[base + "History"] = sqlite_bytes(
+        "CREATE TABLE urls (id INTEGER PRIMARY KEY, url TEXT, title TEXT, "
+        "visit_count INTEGER, typed_count INTEGER, last_visit_time INTEGER, "
+        "hidden INTEGER);"
+        "CREATE TABLE visits (id INTEGER PRIMARY KEY, url INTEGER, "
+        "visit_time INTEGER, from_visit INTEGER, transition INTEGER, "
+        "visit_duration INTEGER);",
+        {"urls": [(1, "https://tides.example/harbor", "Harbor tides", 1, 1,
+                   13345000000000000, 0)],
+         "visits": [(1, 1, 13345000000000000, 0, 1, 0)]})
+    f[base + "Login Data"] = sqlite_bytes(
+        "CREATE TABLE logins (origin_url TEXT, signon_realm TEXT, "
+        "username_value TEXT, password_value BLOB, date_created INTEGER, "
+        "times_used INTEGER);",
+        {"logins": [("https://mail.example/", "https://mail.example/",
+                     "bill", b"\x01secret", 13345000000000000, 4)]})
+    ls = base + "Local Storage/leveldb/"
+    f[ls + "000003.log"] = leveldb.write_log([
+        ("put", b"_https://chat.example\x00\x01draft",
+         b"\x01see you at 6"),
+        ("put", b"_https://chat.example\x00\x01draft",
+         b"\x01see you at 7"),
+        ("delete", b"_https://chat.example\x00\x01secret", b"")])
+    f[ls + "000005.ldb"] = leveldb.write_table([
+        (b"_https://chat.example\x00\x01secret", b"\x01burn this")], seq=0)
+    f["data/data/com.android.chrome/app_chrome/Default/Current Session"] = \
+        b"SNSS\x01\x00\x00\x00"
     return f
 
 

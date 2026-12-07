@@ -103,6 +103,12 @@ BY_DESIGN = {
     "protobuf:get_double":
         "the double/float accessor of the wire reader's API; for A9 app "
         "payloads (coordinates in Maps/Google protobufs)",
+    "leveldb:write_log":
+        "writes LevelDB logs for synthetic fixtures (tests/androidsynth.py)",
+    "leveldb:write_table":
+        "writes LevelDB tables for synthetic fixtures (tests/androidsynth.py)",
+    "snappy:compress_literal":
+        "writes Snappy for synthetic fixtures; the engine only decompresses",
     "faces_export:load_set":
         "ATK's Faces tab opens a saved set with it; no command-line verb",
 }
