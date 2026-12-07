@@ -20,6 +20,8 @@ UTC = timezone.utc
 UNIX_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 WEBKIT_EPOCH = datetime(1601, 1, 1, tzinfo=UTC)
 COCOA_EPOCH = datetime(2001, 1, 1, tzinfo=UTC)   # Apple "Mac absolute time"
+DOTNET_EPOCH = datetime(1, 1, 1, tzinfo=UTC)     # .NET DateTime ticks
+GPS_EPOCH = datetime(1980, 1, 6, tzinfo=UTC)     # GPS time (no leap seconds)
 
 #: name -> (epoch, the unit one raw integer counts)
 EPOCHS = {
@@ -31,6 +33,13 @@ EPOCHS = {
     "filetime": (WEBKIT_EPOCH, "hundred-nanoseconds"),  # NTFS, USN, Win32
     "cocoa_s": (COCOA_EPOCH, "seconds"),           # Core Data, AddressBook, Safari
     "cocoa_ns": (COCOA_EPOCH, "nanoseconds"),      # iOS 11+ sms.db date
+    # DFW_android_ingestion.md §3 — the Android end of the zoo
+    "unix_us": (UNIX_EPOCH, "microseconds"),       # Google µs since 1970
+    "java_ms": (UNIX_EPOCH, "milliseconds"),       # java.util.Date / Android
+    "dotnet_ticks": (DOTNET_EPOCH, "hundred-nanoseconds"),  # Xamarin apps
+    # GPS week+seconds folded to seconds; GPS runs ahead of UTC by the leap
+    # seconds since 1980 (18 s since 2017) — NOT corrected here, and named
+    "gps_s": (GPS_EPOCH, "seconds"),
 }
 
 
@@ -152,3 +161,39 @@ def infer_cocoa_unit(raw) -> str | None:
     if value <= 0:
         return None
     return "cocoa_ns" if value > 100_000_000_000 else "cocoa_s"
+
+
+def decode_relative(offset, base_raw, base_epoch: str) -> tuple:
+    """A time stored as an OFFSET from a base the file names elsewhere
+    (Android usagestats: event offset in ms + the file's begin time).
+
+    Returns (absolute raw in the base's epoch, decoded UTC, how) — `how`
+    names the arithmetic so the record shows it was derived."""
+    if offset is None or base_raw is None:
+        return None, None, "no offset or no base"
+    try:
+        absolute = int(base_raw) + int(offset)
+    except (TypeError, ValueError):
+        return None, None, "not integers"
+    return absolute, decode(absolute, base_epoch), \
+        f"{base_epoch}: base {base_raw} + offset {offset}"
+
+
+def guess_epoch(raw) -> tuple:
+    """A GUESS at the epoch of an unlabelled integer, by magnitude, for
+    values that decode to 2000-2040. Returns (epoch or None, label). The
+    label always says it is a guess — a parser that knows the epoch never
+    calls this."""
+    try:
+        v = int(raw)
+    except (TypeError, ValueError):
+        return None, "not an integer"
+    lo, hi = 946684800, 2208988800          # 2000-01-01 … 2040-01-01, seconds
+    for name, scale in (("unix_s", 1), ("unix_ms", 10 ** 3),
+                        ("unix_us", 10 ** 6), ("unix_ns", 10 ** 9)):
+        if lo * scale <= v < hi * scale:
+            return name, f"GUESSED {name} by magnitude"
+    webkit_off = 11644473600
+    if (lo + webkit_off) * 10 ** 6 <= v < (hi + webkit_off) * 10 ** 6:
+        return "webkit_us", "GUESSED webkit_us by magnitude"
+    return None, "no plausible epoch"
