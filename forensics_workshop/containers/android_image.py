@@ -25,6 +25,7 @@ files (and ext4 journal / F2FS checkpoint history for deleted files).
 from __future__ import annotations
 
 import logging
+import bisect
 import struct
 from datetime import datetime, timezone
 
@@ -86,16 +87,22 @@ class SparseView:
         self.fh, self.m = fh, smap
         self.bs = smap["block_size"]
         self.size = smap["expanded_bytes"]
+        self._chunks = sorted((c for c in smap["chunks"]
+                               if c["type"] != CHUNK_CRC32),
+                              key=lambda c: c["out_block"])
+        self._starts = [c["out_block"] for c in self._chunks]
+
+    def read_at(self, offset: int, n: int) -> bytes:
+        return self.read(offset, n)
 
     def read(self, offset: int, n: int) -> bytes:
         out = bytearray()
         end = min(offset + n, self.size)
         while offset < end:
             blk = offset // self.bs
-            c = next((c for c in self.m["chunks"] if c["type"] != CHUNK_CRC32
-                      and c["out_block"] <= blk < c["out_block"] + c["blocks"]),
-                     None)
-            if c is None:
+            i = bisect.bisect_right(self._starts, blk) - 1
+            c = self._chunks[i] if i >= 0 else None
+            if c is None or not blk < c["out_block"] + c["blocks"]:
                 break
             chunk_end = (c["out_block"] + c["blocks"]) * self.bs
             take = min(end, chunk_end) - offset
@@ -174,11 +181,15 @@ def identify_fs(read, base: int = 0) -> dict:
                 "file_based_encryption": "encrypt" in feats,
                 "uuid": sb[0x68:0x78].hex()}
     if len(sb) >= 8 and struct.unpack_from("<I", sb, 0)[0] == F2FS_MAGIC:
+        from .f2fs import FEATURES, _flags
         major, minor = struct.unpack_from("<HH", sb, 4)
+        full = read(base + 1024, 3072)
+        feat = struct.unpack_from("<I", full, 2180)[0] if len(full) >= 2184 \
+            else None
         return {"fs": "f2fs", "f2fs_version": f"{major}.{minor}",
-                "file_based_encryption": None,
-                "note": "F2FS feature flags (incl. encryption) are not read "
-                        "yet — not determined, rather than guessed"}
+                "features": None if feat is None else _flags(feat, FEATURES),
+                "file_based_encryption": None if feat is None
+                else bool(feat & 0x1)}
     return {"fs": "unknown"}
 
 
@@ -219,12 +230,10 @@ def describe(path) -> dict:
                     "storage (app data, most user files) has encrypted names "
                     "and contents. It is decrypted only with keys supplied — "
                     "never by attack.")
-    if any(f and f.get("fs") == "f2fs" for f in fs):
-        says.append("F2FS (Samsung's usual userdata): a reader is not built "
-                    "yet — Bill's decision on A12.")
-    if any(f and f.get("fs") == "ext4" for f in fs):
-        says.append("ext4: identified; a file reader is not built yet "
-                    "(FORENSICS_PLAN §14 item 10 / A12 — Bill's decision).")
+    if any(f and f.get("fs") in ("f2fs", "ext4") for f in fs):
+        says.append("ext4 / F2FS: readable here — `image-fs` lists the file "
+                    "systems and `add-image-fs` puts one into a case so the "
+                    "Android parsers run over it (A12).")
     out["says"] = says
     log.info("android image %s: sparse=%s super=%s fs=%s", path,
              bool(smap), bool(lp), out.get("filesystem"))

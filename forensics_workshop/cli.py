@@ -55,6 +55,8 @@
   phone extractions (DFW_android_ingestion.md)
     python -m forensics_workshop archive-info  ARCHIVE [--members] [--json] [--no-android]
     python -m forensics_workshop archive-schemas ARCHIVE [--match REGEX ...] [--rows N] [--json]
+    python -m forensics_workshop image-fs IMAGE [--json]
+    python -m forensics_workshop add-image-fs CASE E004 --examiner NAME [--fs userdata ...] [--mount data/]
     python -m forensics_workshop add-archive   CASE ARCHIVE --examiner NAME [--label TEXT]
     python -m forensics_workshop archive       CASE E003 --examiner NAME
     python -m forensics_workshop archive-members CASE E003 --examiner NAME [--problems] [--search TEXT]
@@ -1151,6 +1153,51 @@ def cmd_archive_schemas(args) -> int:
     return 0 if result["members"] else 1
 
 
+def cmd_image_fs(args) -> int:
+    """A12: the ext4 / F2FS file systems in an Android image. Read-only."""
+    _log_to_stderr()
+    from . import imagefs
+    found = imagefs.describe(args.image)
+    if args.json:
+        _print(found)
+        return 0 if found else 1
+    if not found:
+        print("no file system found (not sparse, not super.img, no partition "
+              "table, no ext4/F2FS at offset 0)")
+        return 1
+    for f in found:
+        info = f["info"] or {}
+        print(f"{f['name']:<20} {f['ident'].get('fs', '?'):<8} "
+              f"{f['size']:>16,} bytes  mounts at {f['mount'] or '/'!r:<14} "
+              f"via {f['how']}")
+        if f["error"]:
+            print(f"    refused: {f['error']}")
+        if info:
+            feats = info.get("features")
+            print(f"    features: {feats}")
+            print(f"    file-based encryption: "
+                  f"{info.get('file_based_encryption')}")
+            if info.get("checkpoint"):
+                cp, oc = info["checkpoint"], info.get("other_checkpoint")
+                print(f"    checkpoint v{cp['version']} {cp['flags']}; other "
+                      f"pack: {oc['version'] if oc else 'none valid'}")
+            if info.get("times"):
+                print(f"    last mount {info['times']['last_mount']['utc']}, "
+                      f"last write {info['times']['last_write']['utc']}, "
+                      f"mounted at {info.get('last_mounted_at')!r}")
+    return 0
+
+
+def cmd_add_image_fs(args) -> int:
+    _log_to_stderr()
+    from . import imagefs
+    case = _open(args)
+    summary = imagefs.add_image_fs(case, args.evidence, names=args.fs,
+                                   mount=args.mount, progress=_progress)
+    _print(summary)
+    return 0 if summary["state"] == "completed" else 1
+
+
 def cmd_volume(args) -> int:
     _print(blocker.volume_state(args.path).as_dict())
     return 0
@@ -1602,6 +1649,22 @@ def build_parser() -> argparse.ArgumentParser:
                      help="Android root prefix (default: found by markers)")
     asc.add_argument("--json", action="store_true")
     asc.set_defaults(fn=cmd_archive_schemas)
+    ifs = sub.add_parser("image-fs", help="the ext4 / F2FS file systems in an "
+                         "Android image (sparse, super.img, GPT dump or bare) "
+                         "— read-only")
+    ifs.add_argument("image")
+    ifs.add_argument("--json", action="store_true")
+    ifs.set_defaults(fn=cmd_image_fs)
+    aif = with_case("add-image-fs", cmd_add_image_fs, "put an Android "
+                    "image's ext4/F2FS files into the case (hashed manifest, "
+                    "deleted names, journal/NAT history) so the Android "
+                    "parsers run over it", evidence=True)
+    aif.add_argument("--fs", action="append",
+                     help="file system / partition name (repeatable; "
+                          "default: every ext4/F2FS found)")
+    aif.add_argument("--mount", default=None,
+                     help="where its root sat on the phone (default from "
+                          "the partition name, e.g. userdata -> data/)")
     aim = sub.add_parser("android-image", help="describe an Android physical "
                          "image: sparse map, super.img partitions, ext4/F2FS, "
                          "file-based encryption (read-only)")

@@ -25,7 +25,7 @@ from pathlib import Path
 from . import blocker
 
 FILENAME = "index.db"
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 BUSY_TIMEOUT_S = 30.0
 
 SCHEMA = """
@@ -313,6 +313,44 @@ CREATE TABLE IF NOT EXISTS archive_members (
     made_by         TEXT,
     flags_json      TEXT,
     problems_json   TEXT,
+    PRIMARY KEY (evidence_id, relpath)
+);
+
+-- schema 5: file systems inside an Android physical image (A12) ------------
+-- One row per ext4 / F2FS file system put into the case from a raw-image
+-- item (a userdata.img, a super.img partition, a GPT partition of a chip
+-- dump). `mount` is where its root sat on the phone; its files are `files`
+-- rows under that prefix, with what the file system itself said kept in
+-- image_fs_entries (inode, owner, mode, flags, ns times, encryption).
+CREATE TABLE IF NOT EXISTS image_fs (
+    evidence_id     TEXT NOT NULL,
+    name            TEXT NOT NULL,     -- partition name (GPT / liblp) or label
+    mount           TEXT NOT NULL,     -- relpath prefix, e.g. 'data/'
+    how             TEXT,              -- sparse · super.img · gpt … · whole
+    fs              TEXT,              -- ext4 | f2fs
+    size            INTEGER,
+    info_json       TEXT,              -- superblock, checkpoint, features
+    run_id          TEXT,
+    PRIMARY KEY (evidence_id, name)
+);
+
+CREATE TABLE IF NOT EXISTS image_fs_entries (
+    evidence_id     TEXT NOT NULL,
+    relpath         TEXT NOT NULL,     -- = files.relpath for live files
+    partition       TEXT NOT NULL,
+    fs_path         TEXT NOT NULL,     -- path inside that file system
+    inode           INTEGER,
+    kind            TEXT,
+    size            INTEGER,
+    mode            TEXT,
+    uid             INTEGER,
+    gid             INTEGER,
+    links           INTEGER,
+    flags           TEXT,
+    encrypted       INTEGER,           -- file-based encryption on this node
+    deleted         INTEGER,           -- 1: a name recovered from slack
+    times_json      TEXT,              -- raw + UTC + ns, crtime, dtime
+    detail_json     TEXT,
     PRIMARY KEY (evidence_id, relpath)
 );
 """

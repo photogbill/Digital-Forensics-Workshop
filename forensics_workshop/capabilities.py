@@ -257,12 +257,29 @@ _TABLE = (
      "Refused today, with the reason; a fixed VHD is already read. Planned "
      "native from the published specs. pyvhdi/pyvmdk (libyal, LGPL) are "
      "licence-permitted alternatives."),
-    ("ext4", "ext4 inodes and orphan recovery", 2, "native", "", "", "",
-     "planned", "Extent trees are the work."),
+    ("ext4", "ext4 inodes and orphan recovery", 2, "native",
+     "forensics_workshop.containers.ext4", "", "", "planned",
+     "Built native 2026-12-07 (DFW_android_ingestion A12): superblock, 32/64-"
+     "byte group descriptors, inodes with ns times and crtime, extent trees "
+     "and the old block maps, inline data, symlinks, htree and inline "
+     "directories, deleted names in directory slack, freed inodes, and the "
+     "jbd2 journal — earlier inode versions, deleted ones included. Not yet: "
+     "meta_bg, bigalloc (refused with the reason). Reached through "
+     "`image-fs` / `add-image-fs` for Android images; a Linux disk's ext4 "
+     "volumes on the Disk Image page are still to wire. Tested on images made "
+     "by mke2fs and a kernel mount; not yet met a real phone image."),
+    ("f2fs", "F2FS (Android userdata)", 2, "native",
+     "forensics_workshop.containers.f2fs", "", "", "planned",
+     "Built native 2026-12-07 (A12): superblock + features, both checkpoint "
+     "packs, the NAT with its version bitmap and journal, the other NAT copy "
+     "as node history, inodes (inline data/dentries, direct/indirect/double "
+     "nodes), freed dentry slots as deleted names. F2FS-compressed files are "
+     "detected and refused (LZ4/zstd not decoded). Tested on images made by "
+     "mkfs.f2fs/sload.f2fs; not yet met a real phone image."),
     ("tsk", "Broad Sleuth Kit filesystem coverage", 2, "native", "", "", "",
      "planned",
-     "Filesystems are added natively, one at a time (NTFS built; FAT, ext4, "
-     "APFS to come). pytsk3 (Apache-2.0 over an IPL/CPL core) is "
+     "Filesystems are added natively, one at a time (NTFS, FAT/exFAT, ext4 "
+     "and F2FS built; APFS to come). pytsk3 (Apache-2.0 over an IPL/CPL core) is "
      "licence-permitted as a breadth fallback."),
     ("domex", "Document/image/email metadata over a disk image (EXIF/GPS)",
      3, "native", "forensics_workshop.domex", "", "", "planned",

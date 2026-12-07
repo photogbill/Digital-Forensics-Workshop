@@ -235,7 +235,9 @@ def lock_state(rel_names) -> dict:
             seg = n[len("data/data/"):].split("/", 1)[0]
             if seg:
                 pkgs.add(seg)
-    b64 = [p for p in pkgs if _B64ISH.match(p) and "." not in p]
+    # an image read by A12's ext4/F2FS readers names ciphertext `~enc~…`
+    b64 = [p for p in pkgs if (_B64ISH.match(p) and "." not in p)
+           or p.startswith("~enc~")]
     dotted = [p for p in pkgs if "." in p]
     sign = ("no data/data" if not pkgs else
             "looks BFU (encrypted names)" if len(b64) > len(dotted) else

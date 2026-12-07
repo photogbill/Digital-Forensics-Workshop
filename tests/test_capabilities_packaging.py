@@ -28,8 +28,11 @@ class Capabilities(unittest.TestCase):
         for cid in ("raw", "partitions", "ntfs", "timestomp", "usnjrnl",
                     "slack", "carving", "fde-detect", "ewf", "fat"):
             self.assertEqual(self.rows[cid].status, "available", self.rows[cid])
-        for cid in ("vdisk", "ext4"):
-            self.assertEqual(self.rows[cid].status, "planned", self.rows[cid])
+        self.assertEqual(self.rows["vdisk"].status, "planned")
+        for cid in ("ext4", "f2fs"):          # A12, 2026-12-07
+            self.assertEqual(self.rows[cid].status, "available", self.rows[cid])
+            self.assertIn("not yet met a real phone image", self.rows[cid].note,
+                          "built on tool-made images only, and says so")
         self.assertIn("synthetic", self.rows["usnjrnl"].note,
                       "the journal has not met a Windows-written $J yet, and says so")
 

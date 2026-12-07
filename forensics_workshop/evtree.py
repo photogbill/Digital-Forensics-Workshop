@@ -109,12 +109,39 @@ class ArchiveTree(Tree):
                                       limit=n))
 
 
+class ImageFsTree(Tree):
+    """The ext4 / F2FS file systems of an Android physical image (A12),
+    read through `imagefs` — nothing mounted, nothing extracted."""
+    kind = "image-fs"
+
+    def read(self, relpath: str, cap: int = 64 << 20) -> bytes:
+        from . import imagefs
+        return imagefs.read(self.case, self.evidence_id, relpath, cap=cap)
+
+    def copy(self, relpath: str, dest):
+        from . import imagefs
+        return imagefs.copy(self.case, self.evidence_id, relpath, dest)
+
+    def head(self, relpath: str, n: int) -> bytes:
+        from . import imagefs
+        return b"".join(imagefs.chunks(self.case, self.evidence_id, relpath,
+                                       limit=n))[:n]
+
+
 def open_tree(case, evidence_id: str) -> Tree:
     item = case.evidence_item(evidence_id)
     if item.kind == "logical-folder":
         return FolderTree(case, evidence_id)
     if item.kind == "archive":
         return ArchiveTree(case, evidence_id)
+    if item.kind == "raw-image":
+        from . import imagefs
+        if imagefs.has_fs(case, evidence_id):
+            return ImageFsTree(case, evidence_id)
+        raise EvidenceError(
+            f"{evidence_id} is a disk image with no file systems in the case "
+            "yet: for an Android image run `add-image-fs` on it first (a "
+            "Windows disk's files come through its volume parsers).")
     raise EvidenceError(f"{evidence_id} is a {item.kind}; a file tree is read "
-                        "from a folder or an archive (a disk image's files "
-                        "come through its volume parsers).")
+                        "from a folder, an archive or an Android image's "
+                        "file systems.")
