@@ -130,3 +130,80 @@ class ArchiveInfo(TempDirCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# --------------------------------------------------------------------------
+# A1: the archive as evidence
+
+from _support import EXAMINER  # noqa: E402
+from forensics_workshop import archivecase, manifest, verify  # noqa: E402
+from forensics_workshop.case import Case  # noqa: E402
+from forensics_workshop.extract import extract_file  # noqa: E402
+
+
+class ArchiveEvidence(TempDirCase):
+
+    def setUp(self):
+        super().setUp()
+        self.ev = self.tmp / "evidence"
+        self.ev.mkdir()
+        self.zip = self.ev / "phone.zip"
+        build_zip(self.zip, hostile=True)
+        self.case = Case.create(self.tmp / "case", case_id="A1",
+                                examiner=EXAMINER, description="suite")
+        self.item = self.case.add_archive(self.zip, label="phone")
+
+    def tearDown(self):
+        archivecase.close_readers()
+        super().tearDown()
+
+    def test_register_ingest_list_extract_verify(self):
+        before = sorted(p.name for p in self.ev.iterdir())
+        with self.assertRaises(Exception):
+            verify.verify_evidence(self.case, self.item.id)   # never hashed
+        s = archivecase.ingest_archive(self.case, self.item.id)
+        self.assertEqual(s.state, "completed")
+        self.assertEqual(s.crc_mismatches, 0)
+        self.assertGreaterEqual(s.name_problems, 3)
+        files = manifest.counts(self.case, self.item.id)
+        self.assertTrue(files)
+        mem = archivecase.list_members(self.case, self.item.id, search="escape")
+        self.assertEqual(mem[0]["relpath"], "escape.txt")
+        self.assertIn("..", mem[0]["name"])
+        dup = archivecase.list_members(self.case, self.item.id, search="~dup")
+        self.assertTrue(dup, "case-colliding name kept under a ~dup path")
+        got = extract_file(self.case, self.item.id,
+                           ROOT + "system/build.prop", reason="test")
+        self.assertTrue(got.matches_manifest)
+        self.assertTrue(got.dest.startswith(str(self.case.root)))
+        ok = verify.verify_evidence(self.case, self.item.id)
+        self.assertEqual((ok.matched, ok.mismatched), (1, 0))
+        self.assertTrue(ok.manifest_digest_matches)
+        # resumable: a second ingest re-reads nothing
+        again = archivecase.ingest_archive(self.case, self.item.id)
+        self.assertEqual(again.resumed, again.files)
+        # a flipped byte in the container is caught
+        raw = bytearray(self.zip.read_bytes())
+        raw[len(raw) // 2] ^= 0xFF
+        self.zip.write_bytes(bytes(raw))
+        bad = verify.verify_evidence(self.case, self.item.id)
+        self.assertEqual(bad.mismatched, 1)
+        # nothing was written beside the evidence
+        self.assertEqual(sorted(p.name for p in self.ev.iterdir()), before)
+
+    def test_zstd_is_refused_at_registration(self):
+        f = self.ev / "dump.tar.zst"
+        f.write_bytes(b"\x28\xb5\x2f\xfd" + bytes(600))
+        with self.assertRaises(EvidenceError):
+            self.case.add_archive(f)
+
+    def test_bomb_guard_on_working_copies(self):
+        z = self.ev / "bomb.zip"
+        with zipfile.ZipFile(z, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("zeros.bin", bytes(80 * 1024 * 1024))
+        item = self.case.add_archive(z)
+        archivecase.ingest_archive(self.case, item.id)
+        with self.assertRaises(EvidenceError) as cm:
+            archivecase.extract_member(self.case, item.id, "zeros.bin",
+                                       reason="test")
+        self.assertIn("bomb", str(cm.exception))

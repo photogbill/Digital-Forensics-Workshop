@@ -111,7 +111,7 @@ def list_items(case, evidence_id: str, *, families=HUNT_FAMILIES,
     needle = (path_filter or "").lower()
     out: list[Item] = []
     with _index.session(case.root) as conn:
-        if item.kind == "logical-folder":
+        if item.kind in ("logical-folder", "archive"):
             rows = conn.execute(
                 "SELECT relpath, size, sha256, type_family, type_label FROM "
                 "files WHERE evidence_id = ? AND kind = 'file' ORDER BY "
@@ -160,6 +160,12 @@ def _file_path(case, item: Item) -> Path:
 
 def _chunks(case, item: Item, limit: int):
     """The item's bytes in pieces, from the evidence, up to `limit`."""
+    if item.source == "file" and case.evidence_item(
+            item.evidence_id).kind == "archive":
+        from .archivecase import member_chunks
+        yield from member_chunks(case, item.evidence_id, item.path,
+                                 limit=limit)
+        return
     if item.source == "file":
         with blocker.open_evidence(_file_path(case, item)) as fh:
             left = limit

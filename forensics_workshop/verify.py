@@ -71,6 +71,10 @@ def verify_evidence(case, evidence_id: str, *, progress=None,
     if item.kind == "raw-image":
         return verify_image(case, evidence_id, progress=progress,
                             should_cancel=should_cancel)
+    if item.kind == "archive":
+        from .archivecase import verify_archive
+        return verify_archive(case, evidence_id, progress=progress,
+                              should_cancel=should_cancel)
     root = Path(item.source)
     summary = VerifySummary(evidence_id, "running", started_at=utc_now())
 

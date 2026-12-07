@@ -54,6 +54,9 @@
     python -m forensics_workshop hark-stack      CASE --examiner NAME --model-dir DIR --python EXE --ffmpeg EXE [--device auto] [--list]
   phone extractions (DFW_android_ingestion.md)
     python -m forensics_workshop archive-info  ARCHIVE [--members] [--json] [--no-android]
+    python -m forensics_workshop add-archive   CASE ARCHIVE --examiner NAME [--label TEXT]
+    python -m forensics_workshop archive       CASE E003 --examiner NAME
+    python -m forensics_workshop archive-members CASE E003 --examiner NAME [--problems] [--search TEXT]
   drive acquisition (2026-10-29) — image a drive to E01 or RAW, verified
     python -m forensics_workshop drives
     python -m forensics_workshop corpus      CASE E001 --examiner NAME [--families image,video,document,text,email] [--deleted] [--path TEXT]
@@ -94,6 +97,7 @@ from . import verify as _verify
 from . import winartifacts as _win
 from .android import catalogue as _android_cat
 from .artefacts import browser as _browser
+from . import archivecase as _arcase
 from .containers import archive as _archive
 from .artefacts import mobile as _mobile
 from .artefacts import query as _query
@@ -964,6 +968,38 @@ def _archive_text(result: dict, survey, members: bool) -> None:
                 f"{m.dos_time_local}|{pt}|{m.posix_mode}|{m.name}")
 
 
+def cmd_add_archive(args) -> int:
+    case = _open(args)
+    _print(case.add_archive(args.archive, label=args.label).as_dict())
+    return 0
+
+
+def cmd_archive(args) -> int:
+    import logging
+    logging.basicConfig(stream=sys.stderr, level=logging.INFO,
+                        format="%(asctime)s %(levelname)s %(name)s: "
+                               "%(message)s")
+    case = _open(args)
+    summary = _arcase.ingest_archive(case, args.evidence, progress=_progress)
+    _print(summary.as_dict())
+    return 0 if summary.state == "completed" else 1
+
+
+def cmd_archive_members(args) -> int:
+    case = _open(args)
+    rows = _arcase.list_members(case, args.evidence,
+                                problems_only=args.problems,
+                                search=args.search, limit=args.limit)
+    for r in rows:
+        crc = {1: "crc-ok", 0: "CRC-BAD", None: "unread"}[r["crc_ok"]]
+        print(f"{r['size'] or 0:>13,} {r['method']:<9} {crc:<7} "
+              f"{r['dos_time_local'] or '':19} {r['relpath']}"
+              + (f"   !! {r['problems_json']}" if r["problems_json"] != "[]"
+                 else ""))
+    print(f"\n{len(rows)} shown")
+    return 0
+
+
 def cmd_archive_info(args) -> int:
     """A0: list an evidence archive and survey it, reading no member but
     build.prop. Writes nothing; redirect the output to keep it."""
@@ -1428,6 +1464,19 @@ def build_parser() -> argparse.ArgumentParser:
     arc.add_argument("--no-android", action="store_true",
                      help="skip the Android survey")
     arc.set_defaults(fn=cmd_archive_info)
+    aa = with_case("add-archive", cmd_add_archive, "register a phone "
+                   "extraction ZIP/TAR as evidence (never extracted)")
+    aa.add_argument("archive")
+    aa.add_argument("--label", default="")
+    with_case("archive", cmd_archive, "hash an archive and index its members",
+              evidence=True)
+    am = with_case("archive-members", cmd_archive_members,
+                   "list an archive's members as the container stored them",
+                   evidence=True)
+    am.add_argument("--problems", action="store_true",
+                    help="only members with a problem or a bad CRC")
+    am.add_argument("--search", default="")
+    am.add_argument("--limit", type=int, default=200)
 
     vol = sub.add_parser("volume", help="is this volume read-only?")
     vol.add_argument("path")
@@ -1453,3 +1502,6 @@ def main(argv=None) -> int:
     except ValueError as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 3
+    finally:
+        # release any container held open for member reads
+        _arcase.close_readers()

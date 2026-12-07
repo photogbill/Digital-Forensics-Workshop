@@ -391,3 +391,63 @@ class Case:
                     "head_type": info.head_type, "notes": list(info.notes),
                     "inside_evidence": inside, "volume": item.volume})
         return item
+
+    def add_archive(self, source, *, label: str = "") -> EvidenceItem:
+        """Register a phone extraction delivered as an archive — a ZIP (ZIP64
+        too) or a TAR — as evidence (DFW_android_ingestion.md A1).
+
+        The archive is NEVER extracted. Nothing is read here but its first
+        bytes; `archivecase.ingest_archive` hashes the container and lists
+        its members, so its custody record says when. Formats this engine
+        does not read (zstd, 7z, ADB backups until A10, vendor packages) are
+        refused with what to do instead.
+        """
+        from .containers import archive as _archive
+        given = Path(source)
+        if not given.is_file():
+            raise EvidenceError(f"{given} is not a file.")
+        resolved = Path(os.path.realpath(given))
+        blocker.check_layout(self.root, resolved)
+        sniff = _archive.sniff_format(resolved)
+        if not sniff["readable"]:
+            raise EvidenceError(
+                f"{resolved} is {sniff['format']}: "
+                f"{sniff['detail'] or 'not an archive this engine reads'}.")
+        notes = []
+        if resolved.with_suffix(".z01").exists():
+            notes.append("a .z01 sits beside it: this looks like the LAST "
+                         "part of a split ZIP; only this part is registered")
+        for item in self.evidence():
+            if os.path.normcase(item.source) == os.path.normcase(
+                    os.fspath(resolved)):
+                raise EvidenceError(
+                    f"{resolved} is already registered as {item.id}.")
+            if item.kind == "logical-folder" and blocker.is_inside(
+                    resolved, item.source):
+                notes.append(f"it lies inside folder evidence {item.id}")
+        evidence_id = self._next_evidence_id()
+        item = EvidenceItem(
+            id=evidence_id, kind="archive", source=os.fspath(resolved),
+            label=(label or "").strip(), added_at=utc_now(),
+            volume=blocker.volume_state(resolved).as_dict(),
+            platform=sys.platform)
+        sidecar = dict(item.as_dict(), given_path=os.fspath(given),
+                       registered_by=self.examiner, host=platform.node(),
+                       archive=sniff, notes=notes)
+        digest = write_json_atomic(self.root,
+                                   self.root / "evidence" / f"{evidence_id}.json",
+                                   sidecar)
+        with _index.session(self.root) as conn:
+            conn.execute(
+                "INSERT INTO evidence (id, kind, source, label, added_at, "
+                "sidecar_sha256) VALUES (?, ?, ?, ?, ?, ?)",
+                (item.id, item.kind, item.source, item.label, item.added_at,
+                 digest))
+        self.custody.record(
+            "evidence.registered", actor=self.actor(), target=evidence_id,
+            hashes={"sidecar": digest},
+            detail={"kind": item.kind, "source": item.source,
+                    "given_path": os.fspath(given), "label": item.label,
+                    "format": sniff["format"], "container_bytes": sniff["size"],
+                    "notes": notes, "volume": item.volume})
+        return item

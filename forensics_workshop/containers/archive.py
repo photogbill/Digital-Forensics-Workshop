@@ -391,7 +391,7 @@ def list_tar(path) -> dict:
                     readable=ti.isfile(), encrypted="", crc32="",
                     offset=ti.offset_data, dos_time_local="",
                     precise_times={"tar_mtime_utc": _unix(ti.mtime),
-                                   **precise},
+                                   "tar_mtime_raw": ti.mtime, **precise},
                     posix_mode=f"{ti.mode:o}",
                     owner={"uid": ti.uid, "gid": ti.gid,
                            "uname": ti.uname, "gname": ti.gname},

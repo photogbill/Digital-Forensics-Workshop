@@ -114,6 +114,12 @@ def extract_file(case, evidence_id: str, relpath: str, *, reason: str,
     if not (reason or "").strip():
         raise EvidenceError("An extraction needs a reason; custody records why.")
     item = case.evidence_item(evidence_id)
+    if item.kind == "archive":
+        from .archivecase import extract_member
+        got = extract_member(case, evidence_id, relpath, reason=reason,
+                             folder=folder, record=record)
+        return Extracted(evidence_id, got.relpath, got.dest, got.hashes,
+                         got.manifest_sha256, got.matches_manifest, False)
     rel = safe_relpath(relpath)
     source = Path(item.source).joinpath(*rel.parts)
     if not blocker.is_inside(source, item.source):

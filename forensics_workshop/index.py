@@ -25,7 +25,7 @@ from pathlib import Path
 from . import blocker
 
 FILENAME = "index.db"
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 BUSY_TIMEOUT_S = 30.0
 
 SCHEMA = """
@@ -287,6 +287,33 @@ CREATE TABLE IF NOT EXISTS slack_regions (
     strings         TEXT,
     run_id          TEXT,
     PRIMARY KEY (evidence_id, volume, record, stream)
+);
+
+-- schema 4: evidence archives (DFW_android_ingestion.md A1) ----------------
+-- One row per archive member beside its `files` row (same relpath). The
+-- files row is what every other page reads; this row is what the container
+-- itself said: the raw name, method, CRC and whether it checked, times as
+-- the container kept them, and any problem with the member.
+CREATE TABLE IF NOT EXISTS archive_members (
+    evidence_id     TEXT NOT NULL,
+    relpath         TEXT NOT NULL,     -- safe path, = files.relpath
+    name            TEXT NOT NULL,     -- the member name exactly as stored
+    is_dir          INTEGER,
+    size            INTEGER,
+    compressed      INTEGER,
+    method          TEXT,
+    encrypted       TEXT,
+    crc32           TEXT,
+    crc_ok          INTEGER,           -- 1 checked, 0 MISMATCH, NULL not read
+    offset          INTEGER,
+    dos_time_local  TEXT,              -- zone-less, 2-second, as stored
+    precise_json    TEXT,
+    posix_mode      TEXT,
+    owner_json      TEXT,
+    made_by         TEXT,
+    flags_json      TEXT,
+    problems_json   TEXT,
+    PRIMARY KEY (evidence_id, relpath)
 );
 """
 
