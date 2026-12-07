@@ -244,3 +244,33 @@ class Recover(AndroidCase):
         # the generic verb (browser profiles, iOS backups, any folder)
         s = recovercase.recover_sqlite(self.case, self.eid, path_filter="notes")
         self.assertGreaterEqual(s["rows"], 4)
+
+
+class Apps(AndroidCase):
+
+    def test_apps_group(self):
+        from forensics_workshop.android import artefacts
+        out = artefacts.parse_android(self.case, self.eid, groups=["apps"])
+        self.assertFalse(out["groups_failed"], out["groups_failed"])
+        msgs = {r["row_ref"]: r for r in self.rows("app-message")}
+        wa1 = msgs["wa:message:1"]
+        self.assertEqual((wa1["value"], wa1["detail"]["sender"]),
+                         ("bring the boat", "15555550111"))
+        wa2 = msgs["wa:message:2"]
+        self.assertEqual(wa2["value"], "the dock")
+        self.assertTrue(wa2["detail"]["media_member"].endswith("IMG-1.jpg"))
+        self.assertIn("video", self.rows("app-call")[0]["title"])
+        contacts = {r["title"] for r in self.rows("app-contact")}
+        self.assertIn("Alice", contacts)
+        tg = [r for r in msgs.values() if r["detail"].get("app") == "Telegram"]
+        self.assertEqual(tg[0]["value"], "drop at pier 9")
+        self.assertIn("Eve", tg[0]["title"])
+        locked = {x["source"]: x for x in out["locked"]}
+        crypt = [x for k, x in locked.items() if k.endswith("crypt15")][0]
+        self.assertTrue(crypt["key_file_present"])
+        self.assertTrue(any("Signal" in x["why"] for x in out["locked"]))
+        cov = {r["title"]: r["value"] for r in self.rows("app-data")
+               if r["row_ref"].startswith("coverage:")}
+        self.assertEqual(cov["com.whatsapp"], "parsed")
+        self.assertEqual(cov["com.example.notes"], "found, not parsed")
+        self.assertEqual(cov["org.thoughtcrime.securesms"], "locked")

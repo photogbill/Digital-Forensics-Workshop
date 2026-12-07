@@ -121,6 +121,62 @@ def files() -> dict:
     f.update(life_files())
     f.update(web_files())
     f.update(recover_files())
+    f.update(app_files())
+    return f
+
+
+def _tl_string(s: str) -> bytes:
+    b = s.encode("utf-8")
+    out = bytes([len(b)]) + b
+    return out + b"\x00" * (-len(out) % 4)
+
+
+def app_files() -> dict:
+    """A9 fixtures."""
+    f: dict = {}
+    wa = "data/data/com.whatsapp/"
+    f[wa + "databases/msgstore.db"] = sqlite_bytes(
+        "CREATE TABLE jid (_id INTEGER PRIMARY KEY, user TEXT, server TEXT, "
+        "raw_string TEXT);"
+        "CREATE TABLE chat (_id INTEGER PRIMARY KEY, jid_row_id INTEGER, "
+        "subject TEXT);"
+        "CREATE TABLE message (_id INTEGER PRIMARY KEY, chat_row_id INTEGER, "
+        "from_me INTEGER, key_id TEXT, sender_jid_row_id INTEGER, timestamp "
+        "INTEGER, message_type INTEGER, text_data TEXT);"
+        "CREATE TABLE message_media (message_row_id INTEGER, file_path TEXT, "
+        "mime_type TEXT, file_size INTEGER, media_caption TEXT);"
+        "CREATE TABLE call_log (_id INTEGER PRIMARY KEY, jid_row_id INTEGER, "
+        "from_me INTEGER, timestamp INTEGER, duration INTEGER, video_call "
+        "INTEGER);",
+        {"jid": [(1, "15555550111", "s.whatsapp.net",
+                  "15555550111@s.whatsapp.net")],
+         "chat": [(1, 1, None)],
+         "message": [(1, 1, 0, "K1", 0, T0, 0, "bring the boat"),
+                     (2, 1, 1, "K2", 0, T0 + 10, 1, None)],
+         "message_media": [(2, "Media/WhatsApp Images/IMG-1.jpg",
+                            "image/jpeg", 4, "the dock")],
+         "call_log": [(1, 1, 1, T0 - 50_000, 42, 1)]})
+    f["data/media/0/Android/media/com.whatsapp/WhatsApp/Media/"
+      "WhatsApp Images/IMG-1.jpg"] = b"\xff\xd8\xff\xe0"
+    f[wa + "databases/wa.db"] = sqlite_bytes(
+        "CREATE TABLE wa_contacts (_id INTEGER PRIMARY KEY, jid TEXT, number "
+        "TEXT, display_name TEXT);",
+        {"wa_contacts": [(1, "15555550111@s.whatsapp.net", "+15555550111",
+                          "Alice")]})
+    f[wa + "files/key"] = b"\x00" * 158
+    f["data/media/0/Android/media/com.whatsapp/WhatsApp/Databases/"
+      "msgstore.db.crypt15"] = b"\x00" * 64
+    f["data/data/org.telegram.messenger/files/cache4.db"] = sqlite_bytes(
+        "CREATE TABLE users (uid INTEGER PRIMARY KEY, name TEXT, status "
+        "INTEGER, data BLOB);"
+        "CREATE TABLE messages_v2 (mid INTEGER, uid INTEGER, read_state "
+        "INTEGER, send_state INTEGER, date INTEGER, data BLOB, out INTEGER);",
+        {"users": [(777, "Eve;;;eve_x", 0, b"")],
+         "messages_v2": [(1, 777, 1, 0, T0 // 1000,
+                          b"\x1f\x2e\x3a\x4d" + _tl_string("drop at pier 9"),
+                          0)]})
+    f["data/data/org.thoughtcrime.securesms/databases/signal.db"] = \
+        b"\x8f" * 4096
     return f
 
 
