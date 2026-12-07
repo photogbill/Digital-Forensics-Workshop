@@ -941,6 +941,8 @@ def _archive_text(result: dict, survey, members: bool) -> None:
         for c in survey["root"]["candidates"]:
             out(f"    score {c['score']:>3}  {c['prefix']!r}  {c['markers']}")
         out(f"users: {json.dumps(survey['users'])}")
+        if survey.get('non_users'):
+            out(f"not users: {json.dumps(survey['non_users'])}")
         out(f"lock state: {json.dumps(survey['lock_state'])}")
         for name, props in survey["build_props"].items():
             out(f"build.prop {name}:")

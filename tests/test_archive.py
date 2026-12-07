@@ -141,6 +141,33 @@ from forensics_workshop.case import Case  # noqa: E402
 from forensics_workshop.extract import extract_file  # noqa: E402
 
 
+class SurveyRealLayout(TempDirCase):
+
+    def test_samsung_s21_layout_from_the_real_listing(self):
+        """Shapes taken from the real Samsung Galaxy.zip listing (A0)."""
+        names = ["Dump/" + n for n in (
+            "data/system/packages.xml", "data/system/users/userlist.xml",
+            "data/system/users/0.xml", "data/system/users/150.xml",
+            "data/system/users/1000/SdpUser1000.xml", "data/data/a.b/x",
+            "data/user_de/0/x", "data/user_de/150/x", "data/media/0/x",
+            "data/system_ce/0/usagestats/mappings",
+            "data/data/com.samsung.android.providers.contacts/databases/"
+            "calllog.db",
+            "data/user_de/150/com.samsung.android.providers.contacts/"
+            "databases/calllog_shadow.db")]
+        sv = catalogue.survey(names)
+        self.assertEqual(sv["root"]["best"], "Dump/")
+        self.assertEqual(sorted(sv["users"]), ["0", "150"])
+        self.assertIn("SDP", sv["non_users"]["1000"])
+        got = {(x["what"], x["lead"]) for x in sv["leads"] if x["present"]}
+        self.assertIn(("usage stats", "data/system_ce/0/usagestats/"), got)
+        self.assertIn(("call log (samsung)", "data/data/com.samsung.android."
+                       "providers.contacts/databases/calllog.db"), got)
+        self.assertIn(("call log (DE shadow, samsung)", "data/user_de/150/com."
+                       "samsung.android.providers.contacts/databases/"
+                       "calllog_shadow.db"), got)
+
+
 class ArchiveEvidence(TempDirCase):
 
     def setUp(self):

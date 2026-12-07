@@ -47,16 +47,28 @@ INTERVALS = ("daily", "weekly", "monthly", "yearly")
 
 def _usagestats(run: Run, u: str) -> None:
     ctx = run.ctx
+    # Android 10+ keeps usagestats in CE storage (data/system_ce/<u>/
+    # usagestats/ — confirmed on the real Samsung zip, A0); older releases
+    # in data/system/usagestats/<u>/. Both are read; rows are de-duplicated.
+    seen = set()
+    for udir in (f"data/system_ce/{u}/usagestats/",
+                 f"data/system/usagestats/{u}/"):
+        if not ctx.under(udir):
+            continue
+        log.info("usagestats user %s: reading %s", u, udir)
+        _usagestats_dir(run, u, udir, seen)
+
+
+def _usagestats_dir(run: Run, u: str, udir: str, seen: set) -> None:
+    ctx = run.ctx
     mappings = None
-    if ctx.exists(f"data/system/usagestats/{u}/mappings"):
+    if ctx.exists(f"{udir}mappings"):
         try:
-            mappings = pbtypes.usagestats_mappings(
-                ctx.read(f"data/system/usagestats/{u}/mappings"))
+            mappings = pbtypes.usagestats_mappings(ctx.read(f"{udir}mappings"))
         except Exception as exc:              # noqa: BLE001
             run.problems.append(f"usagestats {u} mappings: {exc}")
-    seen = set()
     for interval in INTERVALS:
-        for full in ctx.under(f"data/system/usagestats/{u}/{interval}/"):
+        for full in ctx.under(f"{udir}{interval}/"):
             rel = ctx.rel(full)
             name = rel.rsplit("/", 1)[-1]
             m = re.match(r"^(\d{10,13})", name)
@@ -415,7 +427,10 @@ def run_life(run: Run, progress=None) -> None:
             "external.db",
             "data/data/com.android.providers.media/databases/external.db",
             "data/user/{u}/com.android.providers.media.module/databases/"
-            "external.db"]):
+            "external.db",
+            # real Samsung zip (A0): the Secure Folder user has its own
+            "data/user/{u}/com.google.android.providers.media.module/"
+            "databases/external.db"]):
         parse_db(run, rel, "media", _mediastore(u or "0"), needs=("files",))
     step("photos: EXIF/GPS")
     _photos_exif(run)

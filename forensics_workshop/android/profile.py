@@ -37,7 +37,7 @@ from .store import AndroidContext, row, safe, store_rows
 
 log = logging.getLogger(__name__)
 
-PARSER_VERSION = "android-profile-1 (2026-12-07)"
+PARSER_VERSION = "android-profile-2 (2026-12-07, real-zip A0 fixes)"
 
 ONE_UI_KEYS = ("ro.build.version.oneui", "ro.build.version.sem")
 
@@ -80,7 +80,8 @@ def _props(ctx, problems) -> dict:
     out, sources = {}, {}
     for rel in ("system/build.prop", "system/system/build.prop",
                 "vendor/build.prop", "product/build.prop",
-                "system_ext/build.prop", "odm/build.prop",
+                "system_ext/build.prop", "system/system_ext/build.prop",
+                "odm/build.prop", "odm/etc/build.prop",
                 "vendor/odm/etc/build.prop", "default.prop"):
         if not ctx.exists(rel):
             continue
@@ -130,8 +131,8 @@ def _user_kind(uid: str, utype: str, name: str, flags: int) -> str:
     return utype or "user"
 
 
-def _users(ctx, problems) -> list:
-    seen = set()
+def _users(ctx, problems, not_users=None) -> list:
+    where: dict = {}
     for d in ("data/user/", "data/user_de/", "data/system_ce/",
               "data/system_de/", "data/misc_ce/", "data/media/",
               "data/system/users/"):
@@ -139,12 +140,30 @@ def _users(ctx, problems) -> list:
             seg = ctx.rel(n)[len(d):].split("/", 1)[0]
             seg = seg[:-4] if seg.endswith(".xml") else seg
             if seg.isdigit():
-                seen.add(seg)
+                where.setdefault(seg, set()).add(d)
     listed, _ = _read_xml(ctx, "data/system/users/userlist.xml", problems)
+    listed_ids = set()
     if listed is not None:
         for u in listed.iter("user"):
             if (u.get("id") or "").isdigit():
-                seen.add(u.get("id"))
+                listed_ids.add(u.get("id"))
+    seen = set(listed_ids)
+    for uid, dirs in where.items():
+        # real Samsung zip (A0): data/system/users/1000/ holds only SDP keys —
+        # a number seen ONLY as that folder, with no <N>.xml and not in
+        # userlist.xml, is not an Android user. Reported, never dropped.
+        if dirs == {"data/system/users/"} and uid not in listed_ids and \
+                not ctx.exists(f"data/system/users/{uid}.xml"):
+            why = ("Samsung SDP key folder, not an Android user"
+                   if ctx.exists(f"data/system/users/{uid}/SdpUser{uid}.xml")
+                   else "folder under data/system/users with no "
+                        f"{uid}.xml and not in userlist.xml")
+            log.info("user id %s skipped as a user: %s", uid, why)
+            if not_users is not None:
+                not_users.append({"id": uid, "why": why,
+                                  "path": f"data/system/users/{uid}/"})
+            continue
+        seen.add(uid)
     out = []
     for uid in sorted(seen, key=int):
         info = {"id": uid, "name": "", "type": "", "flags": None,
@@ -178,6 +197,23 @@ def _users(ctx, problems) -> list:
         info["kind"] = _user_kind(uid, info["type"], info["name"],
                                   info["flags"] or 0)
         out.append(info)
+    return out
+
+
+def _mount_views(ctx) -> list:
+    """Folders that are a second VIEW of storage already in the extraction,
+    not separate evidence. Real Samsung zip (A0): `mnt/pass_through/<u>/
+    emulated/<n>/` repeats `data/media/<n>/` file for file. Said on the page so
+    a duplicate photo is not read as two acquisitions; parsers read data/media."""
+    out = []
+    n = len(ctx.under("mnt/pass_through/"))
+    if n:
+        out.append({"path": "mnt/pass_through/", "members": n,
+                    "view_of": "data/media/",
+                    "note": "FUSE pass-through mount view of shared storage; "
+                            "files repeat data/media — parsers use data/media"})
+        log.info("mount view: mnt/pass_through/ (%d members) repeats data/media",
+                 n)
     return out
 
 
@@ -255,7 +291,8 @@ def build_profile(case, evidence_id: str, *, root: str | None = None,
     rel_names = [ctx.rel(n) for n in names if n.startswith(chosen)]
     level, lacks = _level(ctx)
     lock = catalogue.lock_state(rel_names)
-    users = _users(ctx, problems)
+    not_users: list = []
+    users = _users(ctx, problems, not_users)
     props, prop_src = _props(ctx, problems)
 
     tz, tz_src = "", ""
@@ -308,6 +345,7 @@ def build_profile(case, evidence_id: str, *, root: str | None = None,
                       "ro.product.system.manufacturer",
                       "ro.product.vendor.manufacturer")
     model, mdk = _first(props, "ro.product.model", "ro.product.vendor.model",
+                        "ro.product.odm.model", "ro.product.product.model",
                         "ro.product.system.model")
     oneui, _ = _first(props, *ONE_UI_KEYS)
     device = {
@@ -347,6 +385,8 @@ def build_profile(case, evidence_id: str, *, root: str | None = None,
         "root": {"chosen": chosen, "override": root is not None, **found},
         "extraction_level": level, "lacks": lacks, "lock_state": lock,
         "user_ids": [u["id"] for u in users] or ["0"], "users": users,
+        "not_users": not_users,
+        "mount_views": _mount_views(ctx),
         "headline_profiles": special, "device": device,
         "fs_times": None, "factory_reset": reset,
         "root_or_tamper": [], "problems": problems,

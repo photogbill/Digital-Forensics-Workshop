@@ -106,6 +106,9 @@ def files() -> dict:
                                          0xC13)
     f["data/system/users/150.xml"] = _user(
         150, "Secure Folder", "android.os.usertype.profile.MANAGED", 0x1030)
+    # real S21 zip (A0): Samsung SDP keys in a numbered folder that is NOT a user
+    f["data/system/users/1000/SdpUser1000.xml"] = b"<sdp/>"
+    f["data/system/users/1000/SDPK_sym"] = b"\x00" * 16
     f["data/system/users/0/settings_global.xml"] = _settings(
         {"device_name": "Galaxy S21 FE", "adb_enabled": "1",
          "auto_time": "1"})
@@ -287,11 +290,11 @@ def life_files() -> dict:
     f: dict = {}
     mapping = pb.enc_field(2, pb.enc_field(1, 1) + pb.enc_field(
         2, "com.whatsapp") + pb.enc_field(2, "com.whatsapp.HomeActivity"))
-    f["data/system/usagestats/0/mappings"] = mapping
+    f["data/system_ce/0/usagestats/mappings"] = mapping
     ev1 = (pb.enc_field(1, 1) + pb.enc_field(2, 1) + pb.enc_field(3, 1000)
            + pb.enc_field(5, 1))
     ev2 = pb.enc_field(3, 2000) + pb.enc_field(5, 18)      # unlocked
-    f["data/system/usagestats/0/daily/1700000000000"] = (
+    f["data/system_ce/0/usagestats/daily/1700000000000"] = (
         pb.enc_field(1, 86_400_000) + pb.enc_field(22, ev1)
         + pb.enc_field(22, ev2))
     f["data/system_ce/0/recent_tasks/12_task.xml"] = (

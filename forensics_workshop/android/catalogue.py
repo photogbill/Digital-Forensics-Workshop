@@ -60,6 +60,7 @@ LEADS = (
     ("5.1", "wifi", "data/misc/apexdata/com.android.wifi/WifiConfigStore.xml"),
     ("5.1", "wifi", "data/misc/wifi/WifiConfigStore.xml"),
     ("5.1", "wifi", "data/misc/wifi/wpa_supplicant.conf"),
+    ("5.1", "wifi", "data/vendor/wifi/wpa/wpa_supplicant.conf"),  # real zip (A0)
     ("5.1", "wifi hotspot",
      "data/misc/apexdata/com.android.wifi/WifiConfigStoreSoftAp.xml"),
     ("5.1", "wifi hotspot", "data/misc/wifi/softap.conf"),
@@ -82,13 +83,29 @@ LEADS = (
     ("5.2", "google messages",
      "data/data/com.google.android.apps.messaging/databases/bugle_db"),
     ("5.2", "samsung messages", "data/data/com.samsung.android.messaging/databases/"),
+    ("5.2", "samsung messages (DE)",
+     "data/user_de/{u}/com.samsung.android.messaging/databases/"),
     ("5.2", "call log", "data/data/com.android.providers.contacts/databases/calllog.db"),
+    ("5.2", "call log (samsung)",
+     "data/data/com.samsung.android.providers.contacts/databases/calllog.db"),
+    ("5.2", "call log (samsung)",
+     "data/user/{u}/com.samsung.android.providers.contacts/databases/calllog.db"),
+    ("5.2", "call log (DE shadow)",
+     "data/user_de/{u}/com.android.providers.contacts/databases/calllog_shadow.db"),
+    ("5.2", "call log (DE shadow, samsung)",
+     "data/user_de/{u}/com.samsung.android.providers.contacts/databases/"
+     "calllog_shadow.db"),
     ("5.2", "contacts", "data/data/com.android.providers.contacts/databases/contacts2.db"),
+    ("5.2", "contacts (samsung)",
+     "data/data/com.samsung.android.providers.contacts/databases/contacts2.db"),
+    ("5.2", "contacts (samsung)",
+     "data/user/{u}/com.samsung.android.providers.contacts/databases/contacts2.db"),
     ("5.2", "samsung call log",
      "data/data/com.sec.android.provider.logsprovider/databases/logs.db"),
     ("5.2", "notification history", "data/system_ce/{u}/notification_history/"),
     ("5.2", "call recordings", "data/media/{u}/Recordings/"),
-    ("5.3", "usage stats", "data/system/usagestats/{u}/"),
+    ("5.3", "usage stats", "data/system_ce/{u}/usagestats/"),  # Android 10+
+    ("5.3", "usage stats (pre-10)", "data/system/usagestats/{u}/"),
     ("5.3", "digital wellbeing",
      "data/data/com.google.android.apps.wellbeing/databases/app_usage"),
     ("5.3", "samsung wellbeing", "data/data/com.samsung.android.forest/"),
@@ -103,6 +120,8 @@ LEADS = (
      "data/data/com.android.providers.media.module/databases/external.db"),
     ("5.4", "media store (google)",
      "data/data/com.google.android.providers.media.module/databases/external.db"),
+    ("5.4", "media store (google, per user)",
+     "data/user/{u}/com.google.android.providers.media.module/databases/external.db"),
     ("5.4", "media store (old)",
      "data/data/com.android.providers.media/databases/external.db"),
     ("5.4", "DCIM", "data/media/{u}/DCIM/"),
@@ -138,7 +157,10 @@ BUILD_KEYS = ("ro.product.manufacturer", "ro.product.brand", "ro.product.model",
               "ro.build.display.id", "ro.build.PDA", "ro.build.date",
               "ro.build.characteristics", "ro.crypto.type",
               "ro.build.version.oneui", "ro.build.version.sem",
-              "ro.csc.sales_code", "ro.product.locale", "persist.sys.timezone")
+              "ro.csc.sales_code", "ro.product.locale", "persist.sys.timezone",
+              "ro.product.system.model", "ro.product.system.device",
+              "ro.product.odm.model", "ro.product.product.model",
+              "ro.product.system_ext.model", "ro.boot.hardware")
 
 _USER_DIRS = ("data/user/", "data/user_de/", "data/system_ce/",
               "data/system_de/", "data/misc_ce/", "data/misc_de/",
@@ -181,6 +203,28 @@ def _users(rel_names) -> dict:
     return {u: sorted(v) for u, v in sorted(found.items(), key=lambda x: int(x[0]))}
 
 
+def split_users(found: dict, relset) -> tuple:
+    """Separate real Android users from numbered folders that are not users.
+
+    Seen on the real Samsung zip (A0): `data/system/users/1000/` holds only
+    Samsung SDP (Sensitive Data Protection) key files — no `1000.xml`, no
+    storage anywhere else. A number that appears ONLY as a folder under
+    `data/system/users/`, with no `<N>.xml` beside it, is reported as a
+    non-user folder (never dropped silently)."""
+    users, non_users = {}, {}
+    for u, dirs in found.items():
+        if dirs == ["data/system/users"] and \
+                f"data/system/users/{u}.xml" not in relset:
+            sdp = f"data/system/users/{u}/SdpUser{u}.xml" in relset
+            non_users[u] = ("Samsung SDP key folder (SdpUser%s.xml), not an "
+                            "Android user" % u) if sdp else \
+                "folder under data/system/users with no %s.xml" % u
+            log.info("user id %s is not a user: %s", u, non_users[u])
+        else:
+            users[u] = dirs
+    return users, non_users
+
+
 def lock_state(rel_names) -> dict:
     """AFU/BFU signs: CE-storage package folder names that look like base64
     are credential-encrypted names (BFU); readable package names mean AFU or
@@ -211,7 +255,7 @@ def survey(names, read=None) -> dict:
     prefix = root["best"] or ""
     rel = [n[len(prefix):] for n in names if n.startswith(prefix)]
     relset = set(rel)
-    users = _users(rel)
+    users, non_users = split_users(_users(rel), relset)
     user_ids = list(users) or ["0"]
     by_base: dict = defaultdict(list)
     for n in rel:
@@ -264,7 +308,8 @@ def survey(names, read=None) -> dict:
     log.info("survey: root %r, users %s, %d leads present, %d databases",
              prefix, list(users), sum(1 for x in leads if x["present"]),
              len(dbs))
-    return {"root": root, "users": users, "lock_state": lock_state(rel),
+    return {"root": root, "users": users, "non_users": non_users,
+            "lock_state": lock_state(rel),
             "top_level": dict(top.most_common()),
             "second_level": dict(second.most_common(60)),
             "app_packages": dict(pkgs.most_common()),

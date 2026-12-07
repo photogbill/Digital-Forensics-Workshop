@@ -81,6 +81,9 @@ class Profile(AndroidCase):
         prof = profile.build_profile(self.case, eid)
         self.assertEqual(prof["root"]["chosen"], "")
         self.assertEqual(prof["device"]["model"], "SM-G990B")
+        # A0 real-zip fix: an SDP key folder is reported, not counted as a user
+        self.assertNotIn("1000", prof["user_ids"])
+        self.assertEqual([x["id"] for x in prof["not_users"]], ["1000"])
 
 
 class System(AndroidCase):

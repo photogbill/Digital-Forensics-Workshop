@@ -325,7 +325,10 @@ def run_comms(run: Run, progress=None) -> None:
         parse_db(run, rel, "messages", _bugle(u or "0"),
                  needs=("messages",))
     step("Samsung Messages")
-    for full in ctx.under("data/data/com.samsung.android.messaging/databases/"):
+    sm_dirs = ["data/data/com.samsung.android.messaging/databases/"] + [
+        f"data/user_de/{u}/com.samsung.android.messaging/databases/"
+        for u in ctx.users]                  # message_content.db (real zip)
+    for full in [f for d in sm_dirs for f in ctx.under(d)]:
         rel = ctx.rel(full)
         if rel.endswith(("-wal", "-journal", "-shm")):
             continue
@@ -336,8 +339,22 @@ def run_comms(run: Run, progress=None) -> None:
     for rel, u in candidates(ctx, [
             "data/data/com.android.providers.contacts/databases/calllog.db",
             "data/user/{u}/com.android.providers.contacts/databases/"
+            "calllog.db",
+            # Samsung moves the provider (real S21 zip, A0)
+            "data/data/com.samsung.android.providers.contacts/databases/"
+            "calllog.db",
+            "data/user/{u}/com.samsung.android.providers.contacts/databases/"
             "calllog.db"]):
         parse_db(run, rel, "calls", _calls(u or "0"), needs=("calls",))
+    # the device-encrypted shadow copy, readable before first unlock
+    for rel, u in candidates(ctx, [
+            "data/user_de/{u}/com.android.providers.contacts/databases/"
+            "calllog_shadow.db",
+            "data/user_de/{u}/com.samsung.android.providers.contacts/"
+            "databases/calllog_shadow.db"]):
+        parse_db(run, rel, "calls", _calls(u or "0", "calls",
+                                           "call log DE shadow"),
+                 needs=("calls",))
     for rel, u in candidates(ctx, [
             "data/data/com.sec.android.provider.logsprovider/databases/"
             "logs.db"]):
@@ -348,6 +365,10 @@ def run_comms(run: Run, progress=None) -> None:
     for rel, u in candidates(ctx, [
             "data/data/com.android.providers.contacts/databases/contacts2.db",
             "data/user/{u}/com.android.providers.contacts/databases/"
+            "contacts2.db",
+            "data/data/com.samsung.android.providers.contacts/databases/"
+            "contacts2.db",
+            "data/user/{u}/com.samsung.android.providers.contacts/databases/"
             "contacts2.db"]):
         parse_db(run, rel, "contacts", _contacts(u or "0"),
                  needs=("raw_contacts",))
@@ -355,7 +376,9 @@ def run_comms(run: Run, progress=None) -> None:
         parse_db(run, rel, "calls", _calls(u or "0", "calls",
                                            "contacts2.db (pre-7)"),
                  needs=("calls",), optional=True)
-    for full in ctx.under("data/data/com.android.providers.contacts/files/"):
+    for full in (ctx.under("data/data/com.android.providers.contacts/files/")
+                 + ctx.under("data/data/com.samsung.android.providers."
+                             "contacts/files/")):
         if "voicemail" in full.lower():
             run.add(ctx.rel(full), "", [row(
                 "voicemail", f"file:{ctx.rel(full)}", title="voicemail audio",

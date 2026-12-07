@@ -320,6 +320,8 @@ def candidates(ctx: AndroidContext, paths) -> list:
             base = lead.rsplit("/", 1)[-1]
             for full in ctx.find_named(base):
                 rel = ctx.rel(full)
+                if rel.startswith("mnt/pass_through/"):
+                    continue    # a mount view of data/media (profile notes it)
                 if rel not in seen:
                     seen.add(rel)
                     out.append((rel, user_of(rel)))
