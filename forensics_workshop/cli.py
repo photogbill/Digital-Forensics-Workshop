@@ -61,6 +61,7 @@
     python -m forensics_workshop android-parse CASE E003 --examiner NAME [--groups system,comms,life,web,apps,recover]
     python -m forensics_workshop android-artefacts CASE E003 --examiner NAME [--kind sms] [--user 0] [--search TEXT] [--provenance wal]
     python -m forensics_workshop android-unparsed  CASE E003 --examiner NAME
+    python -m forensics_workshop recover-sqlite CASE E001 --examiner NAME [--path TEXT]
   drive acquisition (2026-10-29) — image a drive to E01 or RAW, verified
     python -m forensics_workshop drives
     python -m forensics_workshop corpus      CASE E001 --examiner NAME [--families image,video,document,text,email] [--deleted] [--path TEXT]
@@ -104,6 +105,7 @@ from .android import profile as _android_profile
 from .android import artefacts as _android
 from .artefacts import browser as _browser
 from . import archivecase as _arcase
+from . import recovercase as _recover
 from .containers import archive as _archive
 from .artefacts import mobile as _mobile
 from .artefacts import query as _query
@@ -1065,6 +1067,14 @@ def cmd_android_unparsed(args) -> int:
     return 0
 
 
+def cmd_recover_sqlite(args) -> int:
+    _log_to_stderr()
+    case = _open(args)
+    _print(_recover.recover_sqlite(case, args.evidence, path_filter=args.path,
+                                   progress=_progress))
+    return 0
+
+
 def cmd_archive_info(args) -> int:
     """A0: list an evidence archive and survey it, reading no member but
     build.prop. Writes nothing; redirect the output to keep it."""
@@ -1558,6 +1568,12 @@ def build_parser() -> argparse.ArgumentParser:
     aar.add_argument("--search", default="")
     aar.add_argument("--provenance", default="")
     aar.add_argument("--limit", type=int, default=200)
+    rs = with_case("recover-sqlite", cmd_recover_sqlite, "recover deleted "
+                   "SQLite records (freeblocks, freelist, WAL history, "
+                   "journal) from a folder's or archive's databases",
+                   evidence=True)
+    rs.add_argument("--path", default="", help="only databases whose path "
+                    "contains this")
     with_case("android-unparsed", cmd_android_unparsed, "what was found but "
               "not parsed, and what is locked", evidence=True)
 

@@ -194,6 +194,7 @@ class Run:
     problems: list = field(default_factory=list)
     not_parsed: list = field(default_factory=list)   # found, not parsed
     locked: list = field(default_factory=list)       # found, encrypted
+    databases: list = field(default_factory=list)    # every DB parsed (A8)
 
     def next(self) -> int:
         self.n += 1
@@ -275,7 +276,9 @@ def parse_db(run: Run, rel: str, kind: str, parse, *, needs=(),
                 "run_id": ctx.run_id,
                 "note": "hashes are of the working copies as made; SQLite "
                         "opened only the copies"})
-    return run.add(rel, sha, rows, kind, {"sidecars": sidecars})
+    run.databases.append(rel)
+    return run.add(rel, sha, rows, kind, {"sidecars": sidecars,
+                                          "database": True})
 
 
 def parse_file(run: Run, rel: str, kind: str, parse, cap: int = 64 << 20):

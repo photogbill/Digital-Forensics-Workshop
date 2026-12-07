@@ -120,7 +120,37 @@ def files() -> dict:
     f.update(comms_files())
     f.update(life_files())
     f.update(web_files())
+    f.update(recover_files())
     return f
+
+
+def recover_files() -> dict:
+    """A8 fixture: a notes database with three deleted rows and a WAL that
+    edited one note."""
+    import os
+    import sqlite3 as sq
+    d = Path(__file__).resolve().parent.parent / "test_tmp"
+    with tempfile.TemporaryDirectory(dir=d) as tmp:
+        p = Path(tmp) / "notes.db"
+        c = sq.connect(p)
+        c.execute("PRAGMA secure_delete=OFF")
+        c.execute("PRAGMA journal_mode=WAL")
+        c.execute("PRAGMA wal_autocheckpoint=0")
+        c.execute("CREATE TABLE notes (_id INTEGER PRIMARY KEY, title TEXT, "
+                  "created INTEGER, body TEXT)")
+        for i in range(1, 20):
+            c.execute("INSERT INTO notes VALUES (?, ?, ?, ?)",
+                      (i, f"note {i}", T0 + i, f"body of note number {i}"))
+        c.commit()
+        c.execute("DELETE FROM notes WHERE _id IN (4, 5, 6)")
+        c.commit()
+        c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        c.execute("UPDATE notes SET body = 'rewritten' WHERE _id = 2")
+        c.commit()
+        db, wal = p.read_bytes(), Path(str(p) + "-wal").read_bytes()
+        c.close()
+    base = "data/data/com.example.notes/databases/notes.db"
+    return {base: db, base + "-wal": wal}
 
 
 def web_files() -> dict:

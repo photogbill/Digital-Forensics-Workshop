@@ -221,3 +221,26 @@ class Web(AndroidCase):
                          "the value from before the delete is still shown")
         self.assertTrue(any("SNSS" in x["why"]
                             for x in out["found_not_parsed"]))
+
+
+class Recover(AndroidCase):
+
+    def test_recover_group_and_verb(self):
+        from forensics_workshop import recovercase
+        from forensics_workshop.android import artefacts
+        out = artefacts.parse_android(self.case, self.eid, groups=["recover"])
+        self.assertFalse(out["groups_failed"], out["groups_failed"])
+        rec = self.rows("recovered-row")
+        deleted = [r for r in rec if r["provenance"] == "recovered"
+                   and "body of note number" in r["value"]]
+        bodies = sorted(r["detail"]["columns"]["body"] for r in deleted)
+        self.assertEqual(bodies, ["body of note number 4",
+                                  "body of note number 5",
+                                  "body of note number 6"])
+        hist = [r for r in rec if r["provenance"] == "wal-history"]
+        self.assertTrue(any(r["detail"]["columns"]["body"] ==
+                            "body of note number 2" for r in hist),
+                        "the pre-edit text of note 2 is recovered")
+        # the generic verb (browser profiles, iOS backups, any folder)
+        s = recovercase.recover_sqlite(self.case, self.eid, path_filter="notes")
+        self.assertGreaterEqual(s["rows"], 4)
