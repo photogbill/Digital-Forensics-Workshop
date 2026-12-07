@@ -32,6 +32,13 @@ WORKER_SCRIPTS = {"media/vp_worker.py": {"torch", "speechbrain"},
                   "media/prior_worker.py": {"torch"}}
 
 
+#: The ONE module allowed the optional crypto library (FORENSICS_PLAN §9.1,
+#: DFW_android_ingestion.md §0 rule 7): imported lazily, inside functions,
+#: only on the decryption paths — the engine still runs in a bare
+#: interpreter and reports decryption as unavailable there.
+OPTIONAL_CRYPTO = {"android/crypto.py": {"cryptography", "Crypto"}}
+
+
 def _sources():
     return sorted(PACKAGE.rglob("*.py"))
 
@@ -59,7 +66,8 @@ class Isolation(unittest.TestCase):
         for path in _sources():
             tree = ast.parse(path.read_text(encoding="utf-8"))
             worker = WORKER_SCRIPTS.get(path.relative_to(PACKAGE).as_posix(),
-                                        set())
+                                        set()) | OPTIONAL_CRYPTO.get(
+                path.relative_to(PACKAGE).as_posix(), set())
             top = {n.lineno for n in tree.body
                    if isinstance(n, (ast.Import, ast.ImportFrom))}
             for lineno, root, level in _imports(tree):

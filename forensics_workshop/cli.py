@@ -982,12 +982,26 @@ def cmd_add_archive(args) -> int:
     return 0
 
 
+def _backup_password(case, args) -> None:
+    """An encrypted ADB backup's password, from an environment variable the
+    examiner names — never a command-line argument (it would sit in the
+    process list) and never stored anywhere."""
+    import os
+    name = getattr(args, "password_env", "") or ""
+    if name:
+        value = os.environ.get(name)
+        if value is None:
+            raise ValueError(f"environment variable {name} is not set")
+        _arcase.set_password(case, args.evidence, value)
+
+
 def cmd_archive(args) -> int:
     import logging
     logging.basicConfig(stream=sys.stderr, level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: "
                                "%(message)s")
     case = _open(args)
+    _backup_password(case, args)
     summary = _arcase.ingest_archive(case, args.evidence, progress=_progress)
     _print(summary.as_dict())
     return 0 if summary.state == "completed" else 1
@@ -1027,6 +1041,7 @@ def cmd_android(args) -> int:
 def cmd_android_parse(args) -> int:
     _log_to_stderr()
     case = _open(args)
+    _backup_password(case, args)
     groups = [g.strip() for g in args.groups.split(",") if g.strip()]
     summary = _android.parse_android(case, args.evidence, groups=groups,
                                      progress=_progress)
@@ -1543,8 +1558,11 @@ def build_parser() -> argparse.ArgumentParser:
                    "extraction ZIP/TAR as evidence (never extracted)")
     aa.add_argument("archive")
     aa.add_argument("--label", default="")
-    with_case("archive", cmd_archive, "hash an archive and index its members",
-              evidence=True)
+    arh = with_case("archive", cmd_archive, "hash an archive and index its "
+                    "members", evidence=True)
+    arh.add_argument("--password-env", default="", help="name of an "
+                     "environment variable holding an encrypted ADB "
+                     "backup's password")
     am = with_case("archive-members", cmd_archive_members,
                    "list an archive's members as the container stored them",
                    evidence=True)
@@ -1560,6 +1578,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap_ = with_case("android-parse", cmd_android_parse, "parse an Android "
                     "extraction's artefacts", evidence=True)
     ap_.add_argument("--groups", default=",".join(_android.DEFAULT_GROUPS))
+    ap_.add_argument("--password-env", default="")
     aar = with_case("android-artefacts", cmd_android_artefacts,
                     "list parsed Android rows", evidence=True)
     aar.add_argument("--kind", default="",

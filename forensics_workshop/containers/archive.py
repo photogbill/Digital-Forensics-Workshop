@@ -76,6 +76,11 @@ DEFAULT_READ_CAP = 8 * 1024 * 1024
 # what was handed over
 
 
+def _is_zip(path) -> bool:
+    with blocker.open_evidence(path) as fh:
+        return zipfile.is_zipfile(fh)
+
+
 def sniff_format(path) -> dict:
     """Name the container from its first bytes (and its last, for ZIP).
 
@@ -91,7 +96,11 @@ def sniff_format(path) -> dict:
     if head[:4] in (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"):
         out.update(format="zip", readable=True)
     elif head.startswith(b"ANDROID BACKUP\n"):
-        out.update(format="ab", detail="Android ADB backup (phase A10)")
+        enc = head.split(b"\n")[3:4]
+        out.update(format="ab", readable=True,
+                   detail="Android ADB backup"
+                   + (" — ENCRYPTED (AES-256): needs its backup password"
+                      if enc and enc[0] == b"AES-256" else ""))
     elif len(head) >= 262 and head[257:262] == b"ustar":
         out.update(format="tar", readable=True)
     elif head[:2] == b"\x1f\x8b":
@@ -108,11 +117,42 @@ def sniff_format(path) -> dict:
     elif head[:6] == b"7z\xbc\xaf\x27\x1c":
         out.update(format="7z", detail="7-Zip is not read here: export the "
                    "extraction as ZIP or TAR from the tool that made it")
-    elif zipfile.is_zipfile(path):
+    elif _is_zip(path):
         # data in front of the first member (a self-extractor, or hidden
         # bytes) — the central directory still finds it
         out.update(format="zip", readable=True,
                    detail="ZIP with data before the first member")
+    lower = os.fspath(path).lower()
+    if lower.endswith((".ofb",)):
+        out.update(format="oxygen-ofb", readable=False,
+                   detail="Oxygen Forensic backup — a closed format, not "
+                   "readable here: export the extraction from Oxygen as a "
+                   "file-system ZIP or TAR and register that")
+    elif lower.endswith((".xry",)):
+        out.update(format="xry", readable=False,
+                   detail="MSAB XRY image — a closed format, not readable "
+                   "here: export it from XRY as a file-system ZIP/TAR")
+    if out["format"] == "zip":
+        z01 = os.path.splitext(os.fspath(path))[0] + ".z01"
+        if os.path.exists(z01):
+            out.update(format="zip-split", readable=False,
+                       detail="a SPLIT ZIP (.z01, .z02 … beside it). Join it "
+                       "first into one .zip beside the evidence — 7-Zip: "
+                       "open the .zip and 'Extract' is NOT needed; use "
+                       "`zip -s 0 in.zip --out joined.zip` — then register "
+                       "the joined file")
+        else:
+            try:
+                with blocker.open_evidence(path) as zfh, \
+                        zipfile.ZipFile(zfh) as zf:
+                    names = set(zf.namelist()[:200000])
+                if "report.xml" in names:
+                    out.update(format="ufdr", readable=True,
+                               detail="Cellebrite UFDR/reader package: the "
+                               "file tree is read; report.xml is kept as the "
+                               "VENDOR'S claims, apart from ours")
+            except (zipfile.BadZipFile, OSError):
+                pass
     log.info("sniff %s: %s (%d bytes) %s", path, out["format"], size,
              out["detail"])
     return out
@@ -404,6 +444,35 @@ def list_tar(path) -> dict:
             "parser": PARSER_VERSION}
 
 
+def list_ab(path, password: str | None = None) -> dict:
+    """Every member of an ADB backup's TAR, in one forward pass."""
+    from .abackup import AbStream
+    t0 = time.monotonic()
+    members = []
+    stream = AbStream(path, password)
+    header = {k: v for k, v in stream.header.items()
+              if k in ("version", "compressed", "encryption")}
+    with tarfile.open(fileobj=stream, mode="r|") as tf:
+        for ti in tf:
+            members.append(Member(
+                name=ti.name, is_dir=ti.isdir(), size=ti.size,
+                compressed=ti.size, method="adb-backup", method_id=-2,
+                readable=ti.isfile(), encrypted="", crc32="",
+                offset=len(members), dos_time_local="",
+                precise_times={"tar_mtime_utc": _unix(ti.mtime),
+                               "tar_mtime_raw": ti.mtime},
+                posix_mode=f"{ti.mode:o}", owner={"uid": ti.uid,
+                                                  "gid": ti.gid},
+                made_by="adb backup", extra_ids=[], problems=[]))
+    stream.close()
+    log.info("listed %d ADB-backup members in %.2fs", len(members),
+             time.monotonic() - t0)
+    return {"format": "ab", "container_bytes": os.path.getsize(path),
+            "members": members, "tail": {}, "comment": "",
+            "bytes_before_first_member": 0, "parser": PARSER_VERSION,
+            "ab_header": header}
+
+
 def read_member(path, name: str, cap: int = DEFAULT_READ_CAP) -> bytes:
     """One ZIP member's bytes, into memory, CRC-checked by zipfile.
 
@@ -435,8 +504,10 @@ def describe_archive(path) -> dict:
     """List a container and summarise its features. The A0 entry point."""
     sniff = sniff_format(path)
     fmt = sniff["format"]
-    if fmt == "zip":
+    if fmt in ("zip", "ufdr"):
         listing = list_zip(path)
+    elif fmt == "ab":
+        listing = list_ab(path)
     elif fmt.startswith("tar"):
         listing = list_tar(path)
     else:

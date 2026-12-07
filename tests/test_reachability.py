@@ -109,6 +109,9 @@ BY_DESIGN = {
         "writes LevelDB tables for synthetic fixtures (tests/androidsynth.py)",
     "snappy:compress_literal":
         "writes Snappy for synthetic fixtures; the engine only decompresses",
+    "containers.abackup:AbStream.readinto":
+        "the raw-I/O protocol: io.RawIOBase.read calls it inside the stdlib "
+        "(tarfile reads the backup through it)",
     "faces_export:load_set":
         "ATK's Faces tab opens a saved set with it; no command-line verb",
 }

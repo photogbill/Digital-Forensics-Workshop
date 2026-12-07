@@ -12,6 +12,13 @@ license = { file = "LICENSE" }
 authors = [{ name = "William R. Duncan" }]
 dependencies = []
 
+[project.optional-dependencies]
+# FORENSICS_PLAN §9.1: the one permitted optional dependency, imported only by
+# forensics_workshop/android/crypto.py on decryption paths (encrypted ADB
+# backups today). Without it the engine runs and says decryption is
+# unavailable.
+crypto = ["cryptography>=41"]
+
 [tool.setuptools.packages.find]
 include = ["forensics_workshop*"]
 

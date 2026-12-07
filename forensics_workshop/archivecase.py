@@ -101,6 +101,21 @@ def _precise_mtime_ns(precise: dict):
 
 
 # --------------------------------------------------------------------------
+# an encrypted ADB backup's password: held IN MEMORY for this process only,
+# never written to the case, the custody log or any file
+
+_PASSWORDS: dict = {}
+
+
+def set_password(case, evidence_id: str, password: str) -> None:
+    _PASSWORDS[(str(case.root), evidence_id)] = password
+
+
+def _password(case, evidence_id):
+    return _PASSWORDS.get((str(case.root), evidence_id))
+
+
+# --------------------------------------------------------------------------
 # ingest
 
 
@@ -140,12 +155,23 @@ def _require_archive(case, evidence_id):
     return item
 
 
-def _member_rows(evidence_id, members):
-    """Pair each container member with a unique safe relpath."""
+def _member_rows(evidence_id, members, fmt="zip"):
+    """Pair each container member with a unique safe relpath. An ADB
+    backup's `apps/<pkg>/<domain>/…` is mapped to where it lived on the
+    phone (the stored name stays in archive_members)."""
+    from .containers.abackup import domain_path
     seen: dict = {}
     out = []
     for m in members:
-        safe, problems = safe_member_path(m.name)
+        name = m.name
+        problems_pre = []
+        if fmt == "ab":
+            name, how = domain_path(m.name)
+            if name != m.name:
+                problems_pre.append(f"mapped from the backup: {how}")
+        safe, problems = safe_member_path(name)
+        problems = problems_pre + [p for p in problems
+                                   if not (fmt == "ab" and "made safe" in p)]
         key = safe.casefold()
         if key in seen:
             seen[key] += 1
@@ -203,17 +229,24 @@ def ingest_archive(case, evidence_id: str, *, progress=None,
         t1 = time.monotonic()
         sniff = _archive.sniff_format(item.source)
         summary.format = sniff["format"]
-        if sniff["format"] == "zip":
+        fmt = sniff["format"]
+        if fmt in ("zip", "ufdr"):
             listing = _archive.list_zip(item.source)
+        elif fmt == "ab":
+            listing = _archive.list_ab(item.source,
+                                       _password(case, evidence_id))
         else:
             listing = _archive.list_tar(item.source)
-        paired = _member_rows(evidence_id, listing["members"])
+        paired = _member_rows(evidence_id, listing["members"], fmt)
         summary.members = len(paired)
         summary.name_problems = sum(1 for _s, p, _m in paired if p)
         summary.timings["list_s"] = round(time.monotonic() - t1, 2)
         t2 = time.monotonic()
-        _hash_members(case, evidence_id, item.source, sniff["format"], paired,
-                      summary, progress, should_cancel)
+        _hash_members(case, evidence_id, item.source, fmt, paired,
+                      summary, progress, should_cancel,
+                      password=_password(case, evidence_id))
+        if fmt == "ufdr":
+            summary.timings["ufdr_claims"] = ufdr_claims(case, evidence_id)
         summary.timings["members_s"] = round(time.monotonic() - t2, 2)
         summary.state = "completed"
     except Cancelled:
@@ -240,7 +273,7 @@ def ingest_archive(case, evidence_id: str, *, progress=None,
 
 
 def _hash_members(case, evidence_id, source, fmt, paired, summary, progress,
-                  should_cancel):
+                  should_cancel, password=None):
     with _index.session(case.root) as conn:
         done = {r[0] for r in conn.execute(
             "SELECT relpath FROM files WHERE evidence_id = ? AND "
@@ -330,7 +363,7 @@ def _hash_members(case, evidence_id, source, fmt, paired, summary, progress,
     order = sorted(paired, key=lambda x: x[2].offset)
     try:
         with blocker.open_evidence(source) as fh:
-            if fmt == "zip":
+            if fmt in ("zip", "ufdr"):
                 zf = zipfile.ZipFile(fh, "r")
                 by_offset = {zi.header_offset: zi for zi in zf.infolist()}
             else:
@@ -338,7 +371,11 @@ def _hash_members(case, evidence_id, source, fmt, paired, summary, progress,
                 by_offset = {}
             try:
                 tar = None
-                if fmt != "zip":
+                if fmt == "ab":
+                    _hash_ab(case, evidence_id, source, paired, rows_for,
+                             finish, tick, summary, done, password)
+                    return
+                if fmt not in ("zip", "ufdr"):
                     fh.seek(0)
                     tar = tarfile.open(fileobj=fh, mode="r:*")
                     tar_by_name = {t.name: t for t in tar.getmembers()}
@@ -393,10 +430,86 @@ def _hash_members(case, evidence_id, source, fmt, paired, summary, progress,
             finally:
                 if zf is not None:
                     zf.close()
-                if fmt != "zip" and tar is not None:
+                if tar is not None:
                     tar.close()
     finally:
         flush()
+
+
+def _hash_ab(case, evidence_id, source, paired, rows_for, finish, tick,
+             summary, done, password):
+    """An ADB backup can only be read forwards: one pass hashes everything."""
+    from .containers.abackup import AbStream
+    by_name = {m.name: (safe, problems, m) for safe, problems, m in paired}
+    stream = AbStream(source, password)
+    try:
+        with tarfile.open(fileobj=stream, mode="r|") as tf:
+            for ti in tf:
+                safe, problems, m = by_name[ti.name]
+                tick(safe)
+                row, mem = rows_for(safe, problems, m)
+                if not ti.isfile():
+                    summary.dirs += int(ti.isdir())
+                    finish(row, mem)
+                    continue
+                summary.files += 1
+                if safe in done:
+                    summary.resumed += 1
+                    continue
+                hashes, head = _hash_member(_iter_stream(tf.extractfile(ti)),
+                                            safe)
+                finish(row, mem, hashes, head)
+    finally:
+        stream.close()
+
+
+def ufdr_claims(case, evidence_id: str) -> int:
+    """A UFDR's report.xml is the VENDOR'S account of the phone. Counted and
+    summarised (device facts, models by type) as parser `ufdr`, kept apart
+    from what this engine parsed. Streamed — report.xml can be gigabytes."""
+    import xml.etree.ElementTree as ET
+    rel = "report.xml"
+    try:
+        member_record(case, evidence_id, rel)
+    except EvidenceError:
+        return 0
+    parser = ET.XMLPullParser(events=("start", "end"))
+    models, meta, depth_meta = {}, [], False
+    for chunk in member_chunks(case, evidence_id, rel):
+        parser.feed(chunk)
+        for ev, el in parser.read_events():
+            tag = el.tag.rsplit("}", 1)[-1]
+            if ev == "start" and tag == "metadata":
+                depth_meta = True
+            elif ev == "end" and tag == "metadata":
+                depth_meta = False
+            elif ev == "end" and tag == "item" and depth_meta:
+                meta.append({"name": el.get("name"), "value": (el.text or "")
+                             .strip()[:300]})
+            elif ev == "end" and tag == "model":
+                t = el.get("type", "?")
+                models[t] = models.get(t, 0) + 1
+                el.clear()
+    rows = [("vendor-claim", f"meta:{i}", m["name"] or "", m["value"])
+            for i, m in enumerate(meta[:500])]
+    rows += [("vendor-claim", f"models:{t}", f"{t} (count)", str(n))
+             for t, n in sorted(models.items())]
+    with _index.session(case.root) as conn:
+        conn.execute("DELETE FROM artefacts WHERE evidence_id = ? AND parser "
+                     "= 'ufdr'", (evidence_id,))
+        conn.executemany(
+            "INSERT INTO artefacts (run_id, evidence_id, source_relpath, "
+            "parser, artefact, browser, browser_basis, profile, url, title, "
+            "value, detail_json, provenance, row_ref) VALUES ('ufdr', ?, "
+            "'report.xml', 'ufdr', ?, '', 'vendor report', '', '', ?, ?, "
+            "?, 'vendor-claim', ?)",
+            [(evidence_id, a, t, v, json.dumps(
+                {"note": "the VENDOR'S claim from report.xml, not parsed by "
+                         "this engine"}), ref) for a, ref, t, v in rows])
+    case.custody.record("archive.ufdr_claims", actor=case.actor(),
+                        target=evidence_id,
+                        detail={"metadata_items": len(meta), "models": models})
+    return len(rows)
 
 
 # --------------------------------------------------------------------------
@@ -497,7 +610,7 @@ def member_chunks(case, evidence_id: str, relpath: str, *, limit=None):
     if rec["encrypted"]:
         raise EvidenceError(f"{relpath}: encrypted member ({rec['encrypted']}).")
     left = rec["size"] if limit is None else min(limit, rec["size"])
-    if _archive.sniff_format(item.source)["format"] == "zip":
+    if _archive.sniff_format(item.source)["format"] in ("zip", "ufdr"):
         _fh, zf, by_offset = _zip_for(item.source)
         zi = by_offset.get(rec["offset"])
         if zi is None:
@@ -508,6 +621,19 @@ def member_chunks(case, evidence_id: str, relpath: str, *, limit=None):
         with zf.open(zi) as stream:
             yield from _bounded(stream, left, rec["size"], relpath)
         return
+    if _archive.sniff_format(item.source)["format"] == "ab":
+        from .containers.abackup import AbStream
+        ab = AbStream(item.source, _password(case, evidence_id))
+        try:
+            with tarfile.open(fileobj=ab, mode="r|") as tf:
+                for ti in tf:
+                    if ti.name == rec["name"]:
+                        yield from _bounded(tf.extractfile(ti), left,
+                                            rec["size"], relpath)
+                        return
+        finally:
+            ab.close()
+        raise EvidenceError(f"{relpath}: not found in the backup stream.")
     with blocker.open_evidence(item.source) as fh:
         with tarfile.open(fileobj=fh, mode="r:*") as tar:
             stream = tar.extractfile(tar.getmember(rec["name"]))
