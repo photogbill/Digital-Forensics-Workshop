@@ -33,7 +33,7 @@ from ..evtree import open_tree
 from ..timeutil import decode, utc_now
 from . import catalogue, pbtypes, xmlprefs
 from .abx import parse_xml
-from .store import AndroidContext, row, store_rows
+from .store import AndroidContext, row, safe, store_rows
 
 log = logging.getLogger(__name__)
 
@@ -368,7 +368,8 @@ def build_profile(case, evidence_id: str, *, root: str | None = None,
                         at_raw=u["created_ms"],
                         at_epoch="unix_ms" if u["created_ms"] else "",
                         title=f"user {u['id']}: {u['kind']}",
-                        value=u["name"], provenance="file", user=u["id"], **u))
+                        value=u["name"], provenance="file", user=u["id"],
+                        **safe(u)))
     store_rows(ctx, chosen or "(root)", digest, rows, kind="profile")
     case.custody.record("android.profile", actor=case.actor(),
                         target=evidence_id, hashes={"profile": digest},

@@ -54,6 +54,32 @@ def sqlite_bytes(script: str, rows: dict | None = None) -> bytes:
         return p.read_bytes()
 
 
+def sqlite_wal(script: str, rows: dict, wal_rows: dict) -> tuple:
+    """A database whose `wal_rows` exist ONLY in its write-ahead log.
+    Returns (db bytes, wal bytes)."""
+    with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent.parent
+                                     / "test_tmp") as d:
+        p = Path(d) / "x.db"
+        conn = sqlite3.connect(p)
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA wal_autocheckpoint=0")
+        conn.executescript(script)
+        for table, values in rows.items():
+            for v in values:
+                conn.execute(f"INSERT INTO {table} VALUES "
+                             f"({', '.join('?' for _ in v)})", v)
+        conn.commit()
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        for table, values in wal_rows.items():
+            for v in values:
+                conn.execute(f"INSERT INTO {table} VALUES "
+                             f"({', '.join('?' for _ in v)})", v)
+        conn.commit()
+        db, wal = p.read_bytes(), Path(str(p) + "-wal").read_bytes()
+        conn.close()
+        return db, wal
+
+
 def files() -> dict:
     f: dict = {}
     f["system/build.prop"] = (
@@ -91,6 +117,88 @@ def files() -> dict:
     f["data/media/0/DCIM/Camera/20231114_120000.jpg"] = b"\xff\xd8\xff\xe0"
     f["data/user_de/150/com.android.settings/x"] = b"x"
     f.update(system_files())
+    f.update(comms_files())
+    return f
+
+
+TELEPHONY = "data/user_de/0/com.android.providers.telephony/"
+CONTACTS = "data/data/com.android.providers.contacts/databases/"
+
+
+def comms_files() -> dict:
+    """A5 fixtures."""
+    f: dict = {}
+    sms = ("CREATE TABLE sms (_id INTEGER PRIMARY KEY, thread_id INTEGER, "
+           "address TEXT, date INTEGER, date_sent INTEGER, read INTEGER, "
+           "type INTEGER, body TEXT);"
+           "CREATE TABLE threads (_id INTEGER PRIMARY KEY, date INTEGER, "
+           "message_count INTEGER, snippet TEXT);"
+           "CREATE TABLE pdu (_id INTEGER PRIMARY KEY, thread_id INTEGER, "
+           "date INTEGER, msg_box INTEGER, sub TEXT);"
+           "CREATE TABLE part (_id INTEGER PRIMARY KEY, mid INTEGER, "
+           "seq INTEGER, ct TEXT, name TEXT, _data TEXT, text TEXT);"
+           "CREATE TABLE addr (_id INTEGER PRIMARY KEY, msg_id INTEGER, "
+           "address TEXT, type INTEGER);")
+    db, wal = sqlite_wal(sms, {
+        "sms": [(1, 1, "+15555550111", T0, T0 - 1000, 1, 1,
+                 "Meet at the pier at 6")],
+        "threads": [(1, T0, 2, "Meet at the pier at 6")],
+        "pdu": [(7, 1, T0 // 1000, 1, "photo")],
+        "part": [(1, 7, 0, "image/jpeg", "IMG_1.jpg",
+                  "/data/user_de/0/com.android.providers.telephony/app_parts/"
+                  "PART_1700000000000", None),
+                 (2, 7, 1, "text/plain", None, None, "look at this")],
+        "addr": [(1, 7, "+15555550111", 137)]},
+        {"sms": [(2, 1, "+15555550111", T0 + 60_000, 0, 0, 2,
+                  "on my way (only in the WAL)")]})
+    f[TELEPHONY + "databases/mmssms.db"] = db
+    f[TELEPHONY + "databases/mmssms.db-wal"] = wal
+    f[TELEPHONY + "app_parts/PART_1700000000000"] = b"\xff\xd8\xff\xe0JFIF"
+    f[CONTACTS + "calllog.db"] = sqlite_bytes(
+        "CREATE TABLE calls (_id INTEGER PRIMARY KEY, number TEXT, date "
+        "INTEGER, duration INTEGER, type INTEGER, name TEXT);",
+        {"calls": [(1, "+15555550111", T0 - 3_600_000, 95, 1, "Alice"),
+                   (2, "+15555550122", T0 - 7_200_000, 0, 3, None)]})
+    f[CONTACTS + "contacts2.db"] = sqlite_bytes(
+        "CREATE TABLE mimetypes (_id INTEGER PRIMARY KEY, mimetype TEXT);"
+        "CREATE TABLE accounts (_id INTEGER PRIMARY KEY, account_name TEXT, "
+        "account_type TEXT);"
+        "CREATE TABLE raw_contacts (_id INTEGER PRIMARY KEY, account_id "
+        "INTEGER, deleted INTEGER, display_name TEXT, "
+        "last_time_contacted INTEGER);"
+        "CREATE TABLE data (_id INTEGER PRIMARY KEY, raw_contact_id INTEGER, "
+        "mimetype_id INTEGER, data1 TEXT, data2 TEXT, data3 TEXT);"
+        "CREATE TABLE deleted_contacts (contact_id INTEGER, "
+        "contact_deleted_timestamp INTEGER);",
+        {"mimetypes": [(1, "vnd.android.cursor.item/phone_v2"),
+                       (2, "vnd.android.cursor.item/email_v2")],
+         "accounts": [(1, "bill@example.com", "com.google")],
+         "raw_contacts": [(1, 1, 0, "Alice", T0), (2, 1, 1, "Mallory", 0)],
+         "data": [(1, 1, 1, "+15555550111", None, None),
+                  (2, 1, 2, "alice@example.com", None, None)],
+         "deleted_contacts": [(9, T0 - 100)]})
+    f["data/data/com.google.android.apps.messaging/databases/bugle_db"] = \
+        sqlite_bytes(
+            "CREATE TABLE participants (_id INTEGER PRIMARY KEY, "
+            "normalized_destination TEXT, full_name TEXT);"
+            "CREATE TABLE conversations (_id INTEGER PRIMARY KEY, name TEXT, "
+            "snippet_text TEXT, sort_timestamp INTEGER);"
+            "CREATE TABLE messages (_id INTEGER PRIMARY KEY, conversation_id "
+            "INTEGER, sender_id INTEGER, received_timestamp INTEGER, "
+            "sent_timestamp INTEGER, message_protocol INTEGER);"
+            "CREATE TABLE parts (_id INTEGER PRIMARY KEY, message_id INTEGER, "
+            "text TEXT, content_type TEXT, uri TEXT);",
+            {"participants": [(1, "+15555550133", "Bob")],
+             "conversations": [(1, "Bob", "rcs hello", T0)],
+             "messages": [(1, 1, 1, T0, T0, 2)],
+             "parts": [(1, 1, "rcs hello", "text/plain", None)]})
+    pool = pb.enc_field(1, 1) + pb.enc_field(2, "org.thoughtcrime.securesms")
+    note = (pb.enc_field(2, 1) + pb.enc_field(9, T0 + 5000)
+            + pb.enc_field(10, "Signal") + pb.enc_field(11, "Eve: the code is 4471"))
+    f["data/system_ce/0/notification_history/history/1700000000000"] = (
+        pb.enc_field(1, pool) + pb.enc_field(3, note))
+    f["data/media/0/Recordings/Call/Call with Alice_231114_120000.m4a"] = \
+        b"\x00\x00\x00\x18ftypM4A "
     return f
 
 

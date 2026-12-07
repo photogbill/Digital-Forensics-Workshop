@@ -21,7 +21,7 @@ import re
 
 from ..timeutil import decode
 from .abx import parse_xml
-from .store import Run, candidates, parse_db, parse_file, row, user_of
+from .store import Run, candidates, parse_db, parse_file, row, safe, user_of
 from . import xmlprefs
 
 log = logging.getLogger(__name__)
@@ -192,7 +192,7 @@ def _accounts(conn, ctx):
         t = r.get("last_password_entry_time_millis_epoch")
         rows.append(row("account", f"accounts:{r.get('_id')}", at_raw=t,
                         at_epoch="unix_ms" if t else "", title=r.get("type"),
-                        value=r.get("name"), **r))
+                        value=r.get("name"), **safe(r)))
     return rows
 
 
@@ -216,7 +216,7 @@ def _siminfo(conn, ctx):
                         "subscription_type", "is_embedded") if x in c]
     return [row("sim", f"siminfo:{r['_id']}", title=r.get("carrier_name")
                 or r.get("display_name"), value=f"ICCID {r.get('icc_id')} · "
-                f"number {r.get('number') or '(not stored)'}", **r)
+                f"number {r.get('number') or '(not stored)'}", **safe(r))
             for r in (dict(x) for x in conn.execute(
                 f"SELECT {', '.join(want)} FROM siminfo"))]
 

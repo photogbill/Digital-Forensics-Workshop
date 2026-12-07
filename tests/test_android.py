@@ -120,3 +120,37 @@ class System(AndroidCase):
         self.assertEqual(sig[0]["provenance"], "model")
         settings = {r["title"]: r for r in self.rows("setting")}
         self.assertIn("global: device_name", settings)
+
+
+class Comms(AndroidCase):
+
+    def test_comms_group(self):
+        from forensics_workshop.android import artefacts
+        out = artefacts.parse_android(self.case, self.eid,
+                                      groups=["system", "comms"])
+        self.assertFalse(out["groups_failed"], out["groups_failed"])
+        sms = {r["row_ref"]: r for r in self.rows("sms")}
+        self.assertEqual(sms["sms:1"]["provenance"], "db")
+        self.assertEqual(sms["sms:2"]["provenance"], "wal",
+                         "an SMS only in the WAL is tagged wal")
+        self.assertEqual(sms["sms:1"]["value"], "Meet at the pier at 6")
+        mms = self.rows("mms")[0]
+        self.assertEqual(mms["at_utc"][:19], "2023-11-14T22:13:20")  # seconds
+        self.assertEqual(mms["value"], "look at this")
+        part = self.rows("mms-part")[0]
+        self.assertTrue(part["detail"]["attachment_present"])
+        self.assertTrue(part["detail"]["attachment_member"].endswith(
+            "PART_1700000000000"))
+        calls = {r["row_ref"]: r for r in self.rows("call")
+                 if r["row_ref"].startswith("calls:")}
+        self.assertEqual(calls["calls:2"]["detail"]["direction"], "missed")
+        people = {r["title"]: r for r in self.rows("contact")}
+        self.assertEqual(people["Alice"]["detail"]["phones"], ["+15555550111"])
+        self.assertTrue(people["Mallory"]["detail"]["marked_deleted"])
+        self.assertIn("contact 9 DELETED", people)
+        rcs = self.rows("rcs-message")[0]
+        self.assertEqual((rcs["title"], rcs["value"]), ("Bob", "rcs hello"))
+        n = self.rows("notification")[0]
+        self.assertIn("4471", n["value"])
+        self.assertTrue(any(r["detail"].get("recording")
+                            for r in self.rows("call")))

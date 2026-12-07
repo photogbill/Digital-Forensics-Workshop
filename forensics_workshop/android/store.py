@@ -89,6 +89,17 @@ def row(artefact, ref, *, at_raw=None, at_epoch="", url="", title="",
             "provenance": provenance, "user": user, "detail": detail}
 
 
+RESERVED = frozenset({"artefact", "ref", "at_raw", "at_epoch", "url", "title",
+                      "value", "provenance", "user"})
+
+
+def safe(d: dict) -> dict:
+    """A record's own fields, renamed where they would collide with a row
+    argument (`title` → `src_title`) — so `row(..., **safe(rec))` never
+    raises."""
+    return {(f"src_{k}" if k in RESERVED else k): v for k, v in d.items()}
+
+
 def store_rows(ctx: AndroidContext, source_relpath: str, source_sha256: str,
                rows: list, *, kind: str) -> int:
     """Replace this source's rows of one kind with `rows`."""
@@ -207,12 +218,14 @@ class Run:
                 "found_not_parsed": self.not_parsed, "locked": self.locked}
 
 
-def parse_db(run: Run, rel: str, kind: str, parse, *, needs=()) -> int:
+def parse_db(run: Run, rel: str, kind: str, parse, *, needs=(),
+             optional: bool = False) -> int:
     """Copy one database (+ sidecars), check its schema signature, parse the
     merged and the main-only views, label each row's provenance, store.
 
     `parse(conn, ctx) -> rows`. `needs` = table names the schema must have;
-    a database without them is reported as *schema not recognised*."""
+    a database without them is reported as *schema not recognised* —
+    unless `optional` (a table only some versions have: silently skipped)."""
     from ..artefacts.browser import label_provenance
     ctx = run.ctx
     got = copy_db(ctx, rel, run.next(), run.problems)
@@ -225,6 +238,8 @@ def parse_db(run: Run, rel: str, kind: str, parse, *, needs=()) -> int:
         try:
             have = tables(conn)
             missing = [t for t in needs if t not in have]
+            if missing and optional:
+                return 0
             if missing:
                 run.not_parsed.append({"source": rel, "why": "schema not "
                                        f"recognised (missing {missing})",
