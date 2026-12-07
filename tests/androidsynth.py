@@ -90,6 +90,72 @@ def files() -> dict:
         b"<map><string name='push_name'>Bill</string></map>")
     f["data/media/0/DCIM/Camera/20231114_120000.jpg"] = b"\xff\xd8\xff\xe0"
     f["data/user_de/150/com.android.settings/x"] = b"x"
+    f.update(system_files())
+    return f
+
+
+def system_files() -> dict:
+    """A4 fixtures."""
+    f: dict = {}
+    f["data/system/packages.xml"] = (
+        b"<?xml version='1.0'?><packages>"
+        b"<package name='com.whatsapp' codePath='/data/app/com.whatsapp-1' "
+        b"it='18bcf2a5000' ut='18bcf2a5000' version='231' userId='10123' "
+        b"installer='com.android.vending'><perms>"
+        b"<item name='android.permission.READ_CONTACTS' granted='true'/>"
+        b"</perms></package>"
+        b"<package name='com.spy.helper' codePath='/data/app/com.spy-1' "
+        b"it='18bcf2a5000' version='1' userId='10200'><perms>"
+        b"<item name='android.permission.READ_SMS' granted='true'/>"
+        b"<item name='android.permission.RECORD_AUDIO' granted='true'/>"
+        b"<item name='android.permission.ACCESS_FINE_LOCATION' granted='true'/>"
+        b"</perms></package>"
+        b"<package name='com.android.phone' codePath='/system/priv-app/Phone'"
+        b" version='33'/></packages>")
+    f["data/system/packages.list"] = (b"com.whatsapp 10123 0 "
+                                      b"/data/user/0/com.whatsapp default\n")
+    f["data/system/users/0/settings_secure.xml"] = _settings(
+        {"bluetooth_name": "Bill's S21", "android_id": "a1b2c3d4e5f60718",
+         "enabled_accessibility_services":
+             "com.spy.helper/.AccessService"})
+    f["data/system/device_policies.xml"] = (
+        b"<policies><admin name='com.spy.helper/.Admin'/></policies>")
+    f["data/system/appops.xml"] = (
+        b"<app-ops v='1'><uid n='10123'><pkg n='com.whatsapp'>"
+        b"<op n='26'><st n='0' t='1700000100000' d='5000'/></op>"
+        b"<op n='1' t='1700000200000'/></pkg></uid></app-ops>")
+    f["data/system_de/0/accounts_de.db"] = sqlite_bytes(
+        "CREATE TABLE accounts (_id INTEGER PRIMARY KEY, name TEXT, type TEXT,"
+        " previous_name TEXT, last_password_entry_time_millis_epoch INTEGER);",
+        {"accounts": [(1, "bill@example.com", "com.google", None, T0)]})
+    f["data/user_de/0/com.android.providers.telephony/databases/"
+      "telephony.db"] = sqlite_bytes(
+        "CREATE TABLE siminfo (_id INTEGER PRIMARY KEY, icc_id TEXT, "
+        "display_name TEXT, carrier_name TEXT, number TEXT, mcc INTEGER, "
+        "mnc INTEGER, card_id TEXT);",
+        {"siminfo": [(1, "8901260123456789012", "T-Mobile", "T-Mobile",
+                      "+15555550100", 310, 260, "8901260123456789012")]})
+    f["data/misc/apexdata/com.android.wifi/WifiConfigStore.xml"] = (
+        b"<WifiConfigStoreData><NetworkList><Network><WifiConfiguration>"
+        b"<string name='ConfigKey'>&quot;HomeNet&quot;WPA_PSK</string>"
+        b"<string name='SSID'>&quot;HomeNet&quot;</string>"
+        b"<string name='PreSharedKey'>&quot;hunter22&quot;</string>"
+        b"<string name='CreationTime'>time=11-14 12:00:00.000</string>"
+        b"</WifiConfiguration><NetworkStatus><string name='SelectionStatus'>"
+        b"NETWORK_SELECTION_ENABLED</string></NetworkStatus></Network>"
+        b"</NetworkList></WifiConfigStoreData>")
+    f["data/misc/bluedroid/bt_config.conf"] = (
+        b"[Adapter]\nAddress = 11:22:33:44:55:66\nName = Bill's S21\n\n"
+        b"[aa:bb:cc:dd:ee:ff]\nName = Car Audio\nTimestamp = 1700000000\n"
+        b"DevClass = 2098208\nLinkKey = 00112233445566778899aabbccddeeff\n")
+    f["data/system/locksettings.db"] = sqlite_bytes(
+        "CREATE TABLE locksettings (_id INTEGER PRIMARY KEY, name TEXT, user "
+        "INTEGER, value TEXT);",
+        {"locksettings": [(1, "lockscreen.password_type", 0, "131072"),
+                          (2, "lockscreen.password_salt", 0, "-12345")]})
+    f["data/misc/adb/adb_keys"] = b"QAAAAKe3xyz= bill@WORKSTATION\n"
+    f["data/system/dropbox/SYSTEM_BOOT@1700000000000.txt"] = b"boot"
+    f["data/tombstones/tombstone_00"] = b"crash"
     return f
 
 

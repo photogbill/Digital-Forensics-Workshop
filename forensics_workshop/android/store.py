@@ -167,3 +167,156 @@ def tables(conn) -> set:
 
 def cols(conn, table: str) -> set:
     return {r[1] for r in conn.execute(f"PRAGMA table_info('{table}')")}
+
+
+# --------------------------------------------------------------------------
+# one parse run: counters, problems, the found-not-parsed list
+
+
+@dataclass
+class Run:
+    ctx: AndroidContext
+    n: int = 0
+    rows: dict = field(default_factory=dict)          # kind -> count
+    by_provenance: dict = field(default_factory=dict)
+    sources: list = field(default_factory=list)
+    problems: list = field(default_factory=list)
+    not_parsed: list = field(default_factory=list)   # found, not parsed
+    locked: list = field(default_factory=list)       # found, encrypted
+
+    def next(self) -> int:
+        self.n += 1
+        return self.n
+
+    def add(self, source_rel, sha, rows, kind, extra=None):
+        if not rows:
+            return 0
+        n = store_rows(self.ctx, self.ctx.full(source_rel), sha or "", rows,
+                       kind=kind)
+        self.rows[kind] = self.rows.get(kind, 0) + n
+        for r in rows:
+            self.by_provenance[r["provenance"]] = \
+                self.by_provenance.get(r["provenance"], 0) + 1
+        self.sources.append({"source": source_rel, "kind": kind, "rows": n,
+                             **(extra or {})})
+        return n
+
+    def summary(self) -> dict:
+        return {"rows": dict(self.rows), "by_provenance": dict(self.by_provenance),
+                "sources": self.sources, "problems": self.problems,
+                "found_not_parsed": self.not_parsed, "locked": self.locked}
+
+
+def parse_db(run: Run, rel: str, kind: str, parse, *, needs=()) -> int:
+    """Copy one database (+ sidecars), check its schema signature, parse the
+    merged and the main-only views, label each row's provenance, store.
+
+    `parse(conn, ctx) -> rows`. `needs` = table names the schema must have;
+    a database without them is reported as *schema not recognised*."""
+    from ..artefacts.browser import label_provenance
+    ctx = run.ctx
+    got = copy_db(ctx, rel, run.next(), run.problems)
+    if got is None:
+        return 0
+    merged, main, sidecars, hashes = got
+    sha = hashes.get(ctx.full(rel), {}).get("sha256", "")
+    try:
+        conn = open_working_copy(ctx.case, merged)
+        try:
+            have = tables(conn)
+            missing = [t for t in needs if t not in have]
+            if missing:
+                run.not_parsed.append({"source": rel, "why": "schema not "
+                                       f"recognised (missing {missing})",
+                                       "tables": sorted(have)[:40]})
+                return 0
+            rows = parse(conn, ctx)
+        finally:
+            conn.close()
+        main_rows = None
+        if {"-wal", "-journal"} & set(sidecars):
+            mc = open_working_copy(ctx.case, main)
+            try:
+                main_rows = parse(mc, ctx)
+            except sqlite3.Error as exc:
+                run.problems.append(f"{rel} main-only view: {exc}")
+            finally:
+                mc.close()
+    except sqlite3.DatabaseError as exc:
+        msg = str(exc)
+        if "file is not a database" in msg or "encrypted" in msg:
+            run.locked.append({"source": rel, "why": "not readable as plain "
+                               "SQLite — likely encrypted (SQLCipher)"})
+        else:
+            run.problems.append(f"{rel}: {msg}")
+        return 0
+    for r in rows:
+        r.setdefault("provenance", "db")
+    rows = label_provenance(rows, main_rows, sidecars)
+    ctx.case.custody.record(
+        "artefacts.android.source", actor=ctx.case.actor(),
+        target=f"{ctx.evidence_id}:{ctx.full(rel)}", hashes=hashes,
+        detail={"kind": kind, "rows": len(rows), "sidecars": sidecars,
+                "run_id": ctx.run_id,
+                "note": "hashes are of the working copies as made; SQLite "
+                        "opened only the copies"})
+    return run.add(rel, sha, rows, kind, {"sidecars": sidecars})
+
+
+def parse_file(run: Run, rel: str, kind: str, parse, cap: int = 64 << 20):
+    """Read one small non-database file (XML, conf, protobuf) into memory and
+    parse it; `parse(data, ctx) -> rows`. Problems are recorded, not raised."""
+    ctx = run.ctx
+    try:
+        data = ctx.read(rel, cap=cap)
+    except Exception as exc:                          # noqa: BLE001
+        run.problems.append(f"{rel}: {exc}")
+        return 0
+    try:
+        rows = parse(data, ctx)
+    except Exception as exc:                          # noqa: BLE001
+        run.problems.append(f"{rel}: not parsed ({type(exc).__name__}: {exc})")
+        log.warning("%s: %s", rel, exc)
+        return 0
+    from ..hashing import hash_bytes
+    sha = hash_bytes(data).sha256
+    for r in rows:
+        r.setdefault("provenance", "file")
+    return run.add(rel, sha, rows, kind)
+
+
+def candidates(ctx: AndroidContext, paths) -> list:
+    """Each lead path (relative to root, `{u}` per user) that exists — and,
+    where it does not, a file with the same name elsewhere (vendors move
+    databases; the schema check then decides)."""
+    out, seen = [], set()
+    for lead in paths:
+        users = ctx.users if "{u}" in lead else [None]
+        for u in users:
+            rel = lead.replace("{u}", u) if u else lead
+            if ctx.exists(rel) and rel not in seen:
+                seen.add(rel)
+                out.append((rel, u))
+    if not out:
+        for lead in paths:
+            base = lead.rsplit("/", 1)[-1]
+            for full in ctx.find_named(base):
+                rel = ctx.rel(full)
+                if rel not in seen:
+                    seen.add(rel)
+                    out.append((rel, user_of(rel)))
+    return out
+
+
+def user_of(rel: str):
+    """The Android user a path belongs to, from its location."""
+    parts = rel.split("/")
+    for i, p in enumerate(parts[:-1]):
+        if p in ("user", "user_de", "system_ce", "system_de", "misc_ce",
+                 "misc_de", "media", "usagestats") and parts[i + 1].isdigit():
+            return parts[i + 1]
+        if p == "users" and parts[i + 1].isdigit():
+            return parts[i + 1]
+    if rel.startswith("data/data/"):
+        return "0"
+    return None

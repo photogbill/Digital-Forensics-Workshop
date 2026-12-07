@@ -58,6 +58,9 @@
     python -m forensics_workshop archive       CASE E003 --examiner NAME
     python -m forensics_workshop archive-members CASE E003 --examiner NAME [--problems] [--search TEXT]
     python -m forensics_workshop android       CASE E003 --examiner NAME [--root PREFIX]
+    python -m forensics_workshop android-parse CASE E003 --examiner NAME [--groups system,comms,life,web,apps,recover]
+    python -m forensics_workshop android-artefacts CASE E003 --examiner NAME [--kind sms] [--user 0] [--search TEXT] [--provenance wal]
+    python -m forensics_workshop android-unparsed  CASE E003 --examiner NAME
   drive acquisition (2026-10-29) — image a drive to E01 or RAW, verified
     python -m forensics_workshop drives
     python -m forensics_workshop corpus      CASE E001 --examiner NAME [--families image,video,document,text,email] [--deleted] [--path TEXT]
@@ -98,6 +101,7 @@ from . import verify as _verify
 from . import winartifacts as _win
 from .android import catalogue as _android_cat
 from .android import profile as _android_profile
+from .android import artefacts as _android
 from .artefacts import browser as _browser
 from . import archivecase as _arcase
 from .containers import archive as _archive
@@ -1018,6 +1022,49 @@ def cmd_android(args) -> int:
     return 0
 
 
+def cmd_android_parse(args) -> int:
+    _log_to_stderr()
+    case = _open(args)
+    groups = [g.strip() for g in args.groups.split(",") if g.strip()]
+    summary = _android.parse_android(case, args.evidence, groups=groups,
+                                     progress=_progress)
+    _print({k: summary[k] for k in ("run_id", "state", "rows",
+                                    "by_provenance", "timings_s",
+                                    "groups_failed")}
+           | {"problems": summary["problems"][:50],
+              "found_not_parsed": len(summary["found_not_parsed"]),
+              "locked": summary["locked"]})
+    return 0 if summary["state"] == "completed" else 1
+
+
+def cmd_android_artefacts(args) -> int:
+    case = _open(args)
+    rows, total = _android.list_android(
+        case, args.evidence, artefact=args.kind, user=args.user,
+        search=args.search, provenance=args.provenance, limit=args.limit)
+    for r in rows:
+        print(f"{r['at_utc'] or '(no time)':28} {r['provenance']:11} "
+              f"{r['profile'] or '':8} {r['artefact']:18} "
+              f"{(r['title'] or '')[:34]:34} {(r['value'] or '')[:70]}"
+              .rstrip())
+    print(f"\n{len(rows)} shown of {total}")
+    if not args.kind:
+        print(json.dumps(_android.counts(case, args.evidence), indent=1))
+    return 0
+
+
+def cmd_android_unparsed(args) -> int:
+    case = _open(args)
+    last = _android.last_run(case, args.evidence)
+    if last is None:
+        print("no Android parse run yet — run android-parse first")
+        return 1
+    _print({"run_id": last["run_id"],
+            "found_not_parsed": last["found_not_parsed"],
+            "locked": last["locked"], "problems": last["problems"]})
+    return 0
+
+
 def cmd_archive_info(args) -> int:
     """A0: list an evidence archive and survey it, reading no member but
     build.prop. Writes nothing; redirect the output to keep it."""
@@ -1500,6 +1547,19 @@ def build_parser() -> argparse.ArgumentParser:
                    evidence=True)
     an.add_argument("--root", default=None,
                     help="override the Android root prefix inside the evidence")
+    ap_ = with_case("android-parse", cmd_android_parse, "parse an Android "
+                    "extraction's artefacts", evidence=True)
+    ap_.add_argument("--groups", default=",".join(_android.DEFAULT_GROUPS))
+    aar = with_case("android-artefacts", cmd_android_artefacts,
+                    "list parsed Android rows", evidence=True)
+    aar.add_argument("--kind", default="",
+                     choices=["", *_android.ARTEFACT_KINDS])
+    aar.add_argument("--user", default="")
+    aar.add_argument("--search", default="")
+    aar.add_argument("--provenance", default="")
+    aar.add_argument("--limit", type=int, default=200)
+    with_case("android-unparsed", cmd_android_unparsed, "what was found but "
+              "not parsed, and what is locked", evidence=True)
 
     vol = sub.add_parser("volume", help="is this volume read-only?")
     vol.add_argument("path")

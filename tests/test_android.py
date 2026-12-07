@@ -81,3 +81,42 @@ class Profile(AndroidCase):
         prof = profile.build_profile(self.case, eid)
         self.assertEqual(prof["root"]["chosen"], "")
         self.assertEqual(prof["device"]["model"], "SM-G990B")
+
+
+class System(AndroidCase):
+
+    def test_system_group(self):
+        from forensics_workshop.android import artefacts
+        out = artefacts.parse_android(self.case, self.eid, groups=["system"])
+        self.assertEqual(out["state"], "completed", out["groups_failed"])
+        self.assertFalse(out["groups_failed"])
+        apps = {r["title"]: r for r in self.rows("app")}
+        self.assertEqual(apps["com.whatsapp"]["detail"]["installer"],
+                         "com.android.vending")
+        self.assertEqual(apps["com.whatsapp"]["at_utc"][:10], "2023-11-14")
+        self.assertTrue(apps["com.android.phone"]["detail"]["system"])
+        ops = self.rows("app-op")
+        self.assertTrue(any("CAMERA" in r["value"] for r in ops))
+        self.assertEqual(self.rows("account")[0]["value"], "bill@example.com")
+        self.assertEqual(self.rows("sim")[0]["detail"]["icc_id"],
+                         "8901260123456789012")
+        wifi = self.rows("wifi-network")[0]
+        self.assertEqual((wifi["title"], wifi["detail"]["psk"]),
+                         ("HomeNet", "hunter22"))
+        bt = self.rows("bluetooth-device")[0]
+        self.assertEqual(bt["title"], "Car Audio")
+        self.assertTrue(bt["detail"]["paired"])
+        lock = {r["title"]: r for r in self.rows("lock-setting")}
+        self.assertEqual(lock["lockscreen.password_type"]["detail"]["meaning"],
+                         "PIN")
+        self.assertIn("never cracked",
+                      lock["lockscreen.password_salt"]["value"])
+        self.assertEqual(self.rows("adb-trusted-computer")[0]["title"],
+                         "bill@WORKSTATION")
+        boot = self.rows("dropbox-entry")[0]
+        self.assertTrue(boot["at_utc"].startswith("2023-11-14"))
+        sig = self.rows("stalkerware-signal")
+        self.assertEqual([r["title"] for r in sig], ["com.spy.helper"])
+        self.assertEqual(sig[0]["provenance"], "model")
+        settings = {r["title"]: r for r in self.rows("setting")}
+        self.assertIn("global: device_name", settings)
