@@ -15,8 +15,12 @@ Each is identified (ext4 / F2FS / other) and, for ext4 and F2FS, opened with
 the readers in `ext4.py` / `f2fs.py`. Nothing is written; every read goes
 through the reader passed in (an `image.ImageSource`, normally).
 
-`mount_prefix` says where a file system's root sat on the phone, so its
-files get the paths the Android parsers expect (`userdata` → `data/`).
+`mount_prefix` says where a file system's root sat on its machine, so its
+files get the paths parsers expect: an Android partition by its name
+(`userdata` → `data/`); a Linux disk's partitions by what their roots hold
+(a root file system → `/`, a boot partition → `boot/`); anything else under
+its own partition label. DFW is not only for phones — a Linux server's or
+desktop's disk image is read the same way.
 """
 
 from __future__ import annotations
@@ -121,20 +125,30 @@ def base_name(name: str) -> str:
 
 
 def mount_prefix(name: str, fs=None) -> str:
-    """Where this file system's root sat on the phone."""
+    """Where this file system's root sat on its machine."""
     n = base_name(name)
     if n in MOUNTS:
         return MOUNTS[n]
+    root = set()
     if fs is not None:                     # unnamed: look at its root
         try:
             root = {e.path for e in _top(fs)}
         except Exception:                  # noqa: BLE001 - best effort
             root = set()
-        if {"system", "data", "app"} <= root or "user_de" in root:
-            return "data/"                 # a userdata root
-        if "system" in root and ("bin" in root or "etc" in root):
-            return ""                      # system-as-root
-    return f"{n}/" if n else ""
+    if {"system", "data", "app"} <= root or "user_de" in root:
+        return "data/"                     # an Android userdata root
+    if "system" in root and ("bin" in root or "etc" in root) and \
+            "usr" not in root:
+        return ""                          # Android system-as-root
+    if "etc" in root and ("usr" in root or "bin" in root or "var" in root):
+        return ""                          # a Linux root file system
+    if "grub" in root or "grub2" in root or "efi" in root or any(
+            p.startswith(("vmlinuz", "initrd", "initramfs")) for p in root):
+        return "boot/"                     # a Linux /boot
+    if "home" in root and len(root) <= 3:
+        return "home/"
+    safe = "".join(c if c.isalnum() or c in "-_." else "_" for c in n)
+    return f"{safe}/" if safe else ""
 
 
 def _top(fs):
@@ -205,6 +219,7 @@ def discover(reader, *, name_hint: str = "") -> list:
         for p in table.partitions:
             if p.kind != "partition" or not p.length:
                 continue
-            add(p.name or f"{p.entry}", Window(reader, p.offset, p.length),
+            label = p.name or p.entry.replace(":", "")   # gpt3 / mbr1
+            add(label, Window(reader, p.offset, p.length),
                 f"{table.scheme} {p.entry}")
     return out

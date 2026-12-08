@@ -8,8 +8,10 @@ partition) — nothing is ever written, and no OS mount is involved.
 
 What it reads (kernel.org "ext4 Data Structures and Algorithms"):
 
-* **superblock + group descriptors** (32- and 64-byte, 64bit feature);
-  `meta_bg` layouts are refused with a plain reason rather than misread.
+* **superblock + group descriptors** (32- and 64-byte, 64bit feature), in
+  the flat table or the **meta_bg** layout (each meta-group's descriptor
+  block in its own first group); **bigalloc** (cluster allocation) volumes
+  read the same way, since extents and inode tables count blocks.
 * **inodes**: mode, owner, size, links, flags, and all four times with
   their nanosecond/epoch `extra` fields — **creation time (crtime)**
   included; `dtime` (deletion time) kept.
@@ -188,17 +190,17 @@ class Ext4:
         self.blocks_count = blocks
         self.groups = -(-(blocks - self.first_data_block)
                         // max(1, self.blocks_per_group))
-        if self.incompat & 0x10:
-            raise Ext4Error("meta_bg group-descriptor layout: not read by this "
-                            "reader yet (refused rather than misread).")
+        self.meta_bg = bool(self.incompat & 0x10)
+        self.first_meta_bg = u32(260)
+        self.sparse_super = bool(self.ro_compat & 0x1)
         if self.incompat & 0x8:
             raise Ext4Error("this is an external journal device, not a file "
                             "system.")
-        if self.ro_compat & 0x200:
-            raise Ext4Error("bigalloc (cluster allocation): not read by this "
-                            "reader yet (refused rather than misread).")
-        self._gd = self._read((self.first_data_block + 1) * self.block_size,
-                              self.groups * self.desc_size)
+        # bigalloc: allocation is in clusters, but extents, inode tables and
+        # s_blocks_per_group are still counted in blocks — reading is the same
+        self.cluster_size = (self.block_size << (u32(28) - u32(24))
+                             if self.ro_compat & 0x200 else self.block_size)
+        self._gd_blocks: dict = {}
         self._itable = {}
         self._journal_map = None
         log.info("ext4 %s: %d-byte blocks, %d groups, %d inodes of %d bytes, "
@@ -222,6 +224,7 @@ class Ext4:
                 "uuid": sb[104:120].hex(), "block_size": self.block_size,
                 "blocks": self.blocks_count, "groups": self.groups,
                 "inodes": self.inodes_count, "inode_size": self.inode_size,
+                "cluster_size": self.cluster_size, "meta_bg": self.meta_bg,
                 "features": {"compat": _flags(self.compat, COMPAT),
                              "incompat": _flags(self.incompat, INCOMPAT),
                              "ro_compat": _flags(self.ro_compat, RO_COMPAT)},
@@ -237,9 +240,38 @@ class Ext4:
                 "problems": self.problems}
 
     # -- inodes ---------------------------------------------------------------
+    def _has_super(self, group: int) -> bool:
+        """Does this group hold a superblock backup (and so, under meta_bg,
+        push its descriptor block one block on)?"""
+        if group <= 1 or not self.sparse_super:
+            return True
+        for p in (3, 5, 7):
+            n = p
+            while n < group:
+                n *= p
+            if n == group:
+                return True
+        return False
+
+    def _descriptor(self, group: int) -> bytes:
+        """One group descriptor — from the flat table after the superblock,
+        or (meta_bg) from its meta-group's own descriptor block."""
+        per = self.block_size // self.desc_size
+        mg, idx = divmod(group, per)
+        if self.meta_bg and mg >= self.first_meta_bg:
+            first = mg * per
+            blk = (self.first_data_block + first * self.blocks_per_group
+                   + (1 if self._has_super(first) else 0))
+        else:
+            blk = self.first_data_block + 1 + mg
+        if blk not in self._gd_blocks:
+            self._gd_blocks[blk] = self.block(blk)
+        return self._gd_blocks[blk][idx * self.desc_size:
+                                    (idx + 1) * self.desc_size]
+
     def _inode_table(self, group: int) -> int:
         if group not in self._itable:
-            d = self._gd[group * self.desc_size:(group + 1) * self.desc_size]
+            d = self._descriptor(group)
             lo = struct.unpack_from("<I", d, 8)[0]
             hi = (struct.unpack_from("<I", d, 0x28)[0]
                   if self.desc_size >= 64 else 0)

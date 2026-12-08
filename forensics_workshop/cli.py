@@ -56,6 +56,7 @@
     python -m forensics_workshop archive-info  ARCHIVE [--members] [--json] [--no-android]
     python -m forensics_workshop archive-schemas ARCHIVE [--match REGEX ...] [--rows N] [--json]
     python -m forensics_workshop image-fs IMAGE [--json]
+    python -m forensics_workshop decompress-info FILE   (zstd / lz4 / lzop / gzip / bzip2 / xz: read-only)
     python -m forensics_workshop add-image-fs CASE E004 --examiner NAME [--fs userdata ...] [--mount data/]
     python -m forensics_workshop add-archive   CASE ARCHIVE --examiner NAME [--label TEXT]
     python -m forensics_workshop archive       CASE E003 --examiner NAME
@@ -1188,6 +1189,14 @@ def cmd_image_fs(args) -> int:
     return 0
 
 
+def cmd_decompress_info(args) -> int:
+    _log_to_stderr()
+    from .decomp.inspect import describe_file
+    out = describe_file(args.file, cap=args.cap_mb << 20)
+    _print(out)
+    return 0 if "error" not in out else 1
+
+
 def cmd_add_image_fs(args) -> int:
     _log_to_stderr()
     from . import imagefs
@@ -1655,6 +1664,12 @@ def build_parser() -> argparse.ArgumentParser:
     ifs.add_argument("image")
     ifs.add_argument("--json", action="store_true")
     ifs.set_defaults(fn=cmd_image_fs)
+    dci = sub.add_parser("decompress-info", help="what is inside a zstd / "
+                         "lz4 / lzop / gzip / bzip2 / xz file: format, sizes, "
+                         "content hashes and type (in memory; writes nothing)")
+    dci.add_argument("file")
+    dci.add_argument("--cap-mb", type=int, default=1024)
+    dci.set_defaults(fn=cmd_decompress_info)
     aif = with_case("add-image-fs", cmd_add_image_fs, "put an Android "
                     "image's ext4/F2FS files into the case (hashed manifest, "
                     "deleted names, journal/NAT history) so the Android "

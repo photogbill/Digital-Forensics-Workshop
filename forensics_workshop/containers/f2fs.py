@@ -22,7 +22,8 @@ What it reads:
   with nanoseconds, crtime when the fs has it, the name the inode itself
   keeps — `i_name`, useful for orphans) and file data through `i_addr`,
   two direct nodes, two indirect, one double indirect; inline data;
-  compressed clusters detected and refused with a plain reason.
+  **compressed files** (LZO, LZ4, zstd, LZO-RLE clusters) decompressed with
+  the pure-Python decoders in `decomp/`.
 * **directories**: dentry blocks and inline dentries; **slots marked free in
   the bitmap that still hold a dentry are returned as deleted names**.
 * **file-based encryption**: an inode with the encrypt advise bit has
@@ -73,6 +74,7 @@ INLINE_XATTR, INLINE_DATA, INLINE_DENTRY = 0x1, 0x2, 0x4
 EXTRA_ATTR = 0x20
 ADVISE_ENCRYPT = 0x4
 COMPR_FL = 0x4
+COMPRESS_ALGOS = {0: "lzo", 1: "lz4", 2: "zstd", 3: "lzo-rle"}
 S_IFMT = 0o170000
 KINDS = {0o040000: "dir", 0o100000: "file", 0o120000: "link",
          0o020000: "chardev", 0o060000: "blockdev", 0o010000: "fifo",
@@ -131,6 +133,7 @@ class Inode:
     nids: list = field(repr=False, default_factory=list)
     inline_area: bytes = field(repr=False, default=b"")
     block_addr: int = 0
+    compression: dict | None = None
 
     @property
     def encrypted(self) -> bool:
@@ -142,6 +145,7 @@ class Inode:
                 "size": self.size, "flags": hex(self.flags),
                 "inline": hex(self.inline), "encrypted": self.encrypted,
                 "compressed": bool(self.flags & COMPR_FL),
+                "compression": self.compression,
                 "name_in_inode": self.name.decode("utf-8", "replace")
                 if not self.encrypted else enc_name(self.name),
                 "parent": self.pino, "times": self.times,
@@ -359,6 +363,22 @@ class F2fs:
         n_addrs = ADDRS_PER_INODE - extra // 4 - xattr_addrs
         start = 360 + extra
         addrs = list(struct.unpack_from(f"<{n_addrs}I", b, start))
+        comp = None
+        if u32(80) & COMPR_FL:
+            if extra < 36:
+                raise F2fsError(f"inode {nid}: compressed but no compression "
+                                "fields (extra_isize {extra})")
+            algo, logc = b[392], b[393]
+            if not 2 <= logc <= 8:
+                raise F2fsError(f"inode {nid}: implausible cluster log {logc}")
+            comp = {"algorithm": COMPRESS_ALGOS.get(algo, f"unknown({algo})"),
+                    "algorithm_id": algo, "log_cluster_size": logc,
+                    "cluster_blocks": 1 << logc,
+                    "compressed_blocks": struct.unpack_from("<Q", b, 384)[0],
+                    "flag": u16(394)}
+            # the kernel aligns a compressed inode's address count down to
+            # whole clusters (addrs_per_inode)
+            addrs = addrs[:len(addrs) - len(addrs) % (1 << logc)]
         times = {"atime": _time(u64(32), u32(56)),
                  "ctime": _time(u64(40), u32(60)),
                  "mtime": _time(u64(48), u32(64)),
@@ -372,7 +392,8 @@ class F2fs:
             links=u32(12), size=u64(16), flags=u32(80), times=times,
             name=b[92:92 + nlen], pino=u32(84), addrs=addrs,
             nids=list(struct.unpack_from("<5I", b, 4052)),
-            inline_area=b[start + 4:start + 4 * n_addrs], block_addr=addr)
+            inline_area=b[start + 4:start + 4 * n_addrs], block_addr=addr,
+            compression=comp)
 
     def inode(self, nid: int) -> Inode:
         b, addr = self.node(nid)
@@ -384,12 +405,14 @@ class F2fs:
         out = list(ino.addrs[:nblocks])
         if len(out) >= nblocks:
             return out
+        per = ADDRS_PER_BLOCK
+        if ino.compression:                  # addrs_per_block, cluster-aligned
+            per -= per % ino.compression["cluster_blocks"]
 
         def direct(nid):
             if not nid:
-                return [NULL_ADDR] * ADDRS_PER_BLOCK
-            return list(struct.unpack_from(f"<{ADDRS_PER_BLOCK}I",
-                                           self.node(nid)[0], 0))
+                return [NULL_ADDR] * per
+            return list(struct.unpack_from(f"<{per}I", self.node(nid)[0], 0))
 
         def indirect(nid):
             if not nid:
@@ -419,9 +442,9 @@ class F2fs:
         if ino.inline & INLINE_DATA:
             yield ino.inline_area[:size]
             return
-        if ino.flags & COMPR_FL:
-            raise F2fsError(f"inode {ino.nid}: F2FS-compressed file (LZ4/zstd "
-                            "clusters) — not decompressed by this reader.")
+        if ino.compression:
+            yield from self._iter_compressed(ino, size, chunk)
+            return
         need = -(-size // BLK)
         buf, done = bytearray(), 0
         for a in self._addresses(ino, need):
@@ -435,6 +458,61 @@ class F2fs:
             if len(buf) >= chunk:
                 yield bytes(buf)
                 buf.clear()
+        if buf:
+            yield bytes(buf)
+
+    def _iter_compressed(self, ino: Inode, size: int, chunk: int):
+        """A compressed file, cluster by cluster. A cluster whose first
+        address is COMPRESS_ADDR holds `struct compress_data` (clen, chksum,
+        4 reserved words, then the compressed bytes) across its valid
+        blocks; any other cluster is plain blocks."""
+        from ..decomp import DecompressError, lz4_block, lzo1x, \
+            zstd_decompress
+        c = ino.compression
+        cs = c["cluster_blocks"]
+        rlen = cs * BLK
+        need = -(-size // BLK)
+        need += (-need) % cs
+        addrs = self._addresses(ino, need)
+        buf, done = bytearray(), 0
+        for k in range(0, need, cs):
+            cl = addrs[k:k + cs]
+            if cl and cl[0] == COMPRESS_ADDR:
+                blocks = [a for a in cl[1:] if a not in (NULL_ADDR, NEW_ADDR,
+                                                          COMPRESS_ADDR)]
+                raw = b"".join(self.block(a) for a in blocks)
+                clen = struct.unpack_from("<I", raw, 0)[0] if len(raw) >= 24 \
+                    else 0
+                if not 0 < clen <= len(raw) - 24:
+                    raise F2fsError(f"inode {ino.nid}: cluster {k // cs} has "
+                                    f"a bad compressed length {clen}")
+                cdata = raw[24:24 + clen]
+                algo = c["algorithm_id"]
+                try:
+                    if algo == 1:
+                        plain = lz4_block(cdata, cap=rlen)
+                    elif algo in (0, 3):
+                        plain = lzo1x(cdata, cap=rlen)
+                    elif algo == 2:
+                        plain = zstd_decompress(cdata, cap=rlen)
+                    else:
+                        raise F2fsError(f"inode {ino.nid}: compression "
+                                        f"algorithm {algo} is unknown")
+                except DecompressError as exc:
+                    raise F2fsError(f"inode {ino.nid}: cluster {k // cs} "
+                                    f"({c['algorithm']}): {exc}") from exc
+                data = plain.ljust(rlen, b"\x00")
+            else:
+                data = b"".join(b"\x00" * BLK if a in (NULL_ADDR, NEW_ADDR)
+                                else self.block(a) for a in cl)
+            take = min(len(data), size - done)
+            buf += data[:take]
+            done += take
+            if len(buf) >= chunk:
+                yield bytes(buf)
+                buf.clear()
+            if done >= size:
+                break
         if buf:
             yield bytes(buf)
 

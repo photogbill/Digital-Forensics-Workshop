@@ -7,6 +7,7 @@ where those tools are missing (Windows) — they ran on Linux when built."""
 
 from __future__ import annotations
 
+import random
 import shutil
 import struct
 import subprocess
@@ -166,6 +167,82 @@ class Ext4Real(TempDirCase):
             dead = [e.path for e in fs.walk() if e.deleted]
             self.assertIn("data/gone.txt", dead)
             self.assertTrue(fs.deleted_inodes())
+
+
+@unittest.skipUnless(HAVE_E2FS, "mke2fs not installed (Linux tool)")
+class Ext4Layouts(TempDirCase):
+    """Not only phones: Linux disks use these layouts too."""
+
+    def _files(self):
+        src = self.tmp / "src" / "d"
+        src.mkdir(parents=True)
+        rnd = random.Random(3)
+        for i in range(30):
+            (src / f"f{i}.bin").write_bytes(
+                bytes(rnd.randrange(256) for _ in range(997 * i)))
+        return src.parent
+
+    def test_meta_bg_every_group_descriptor(self):
+        src = self._files()
+        img = self.tmp / "meta.img"
+        subprocess.run(["mke2fs", "-q", "-t", "ext4", "-O",
+                        "meta_bg,^resize_inode", "-b", "1024", "-d", str(src),
+                        str(img), "300M"], check=True, capture_output=True)
+        fs = ext4.Ext4(FileReader(img))
+        self.assertTrue(fs.meta_bg)
+        self.assertGreater(fs.groups, 32)                # several meta-groups
+        for i in range(30):
+            self.assertEqual(fs.read_file(fs.lookup(f"d/f{i}.bin")),
+                             (src / "d" / f"f{i}.bin").read_bytes())
+        if shutil.which("dumpe2fs"):
+            out = subprocess.run(["dumpe2fs", str(img)], capture_output=True,
+                                 text=True).stdout
+            want = [int(x.split()[-1].split("-")[0]) for x in
+                    out.splitlines() if "Inode table at" in x
+                    for x in [x.strip().split(" (")[0]]]
+            self.assertEqual([fs._inode_table(g) for g in range(fs.groups)],
+                             want)
+
+    def test_bigalloc(self):
+        src = self._files()
+        img = self.tmp / "big.img"
+        subprocess.run(["mke2fs", "-q", "-t", "ext4", "-O", "bigalloc", "-C",
+                        "65536", "-d", str(src), str(img), "128M"], check=True,
+                       capture_output=True)
+        fs = ext4.Ext4(FileReader(img))
+        self.assertEqual(fs.cluster_size, 65536)
+        for i in range(30):
+            self.assertEqual(fs.read_file(fs.lookup(f"d/f{i}.bin")),
+                             (src / "d" / f"f{i}.bin").read_bytes())
+
+    def test_linux_disk_boot_and_root(self):
+        boot = self.tmp / "boot"
+        (boot / "grub").mkdir(parents=True)
+        (boot / "vmlinuz-6.8").write_bytes(b"k" * 5000)
+        root = self.tmp / "root"
+        (root / "etc").mkdir(parents=True)
+        (root / "usr" / "bin").mkdir(parents=True)
+        (root / "etc" / "passwd").write_bytes(b"root:x:0:0::/root:/bin/sh\n")
+        imgs = []
+        for d, size in ((boot, "16M"), (root, "32M")):
+            imgs.append(mkext4(d, self.tmp / f"{d.name}.img", size,
+                               "metadata_csum").read_bytes())
+        disk = self.tmp / "linux.img"
+        disk.write_bytes(build_gpt(
+            [("", 2048, imgs[0]), ("", 2048 + len(imgs[0]) // 512, imgs[1])],
+            2048 + (len(imgs[0]) + len(imgs[1])) // 512 + 2048))
+        found = {f["name"]: f["mount"] for f in imagefs.describe(disk)}
+        self.assertEqual(found, {"gpt1": "boot/", "gpt2": ""})
+        case = Case.create(self.tmp / "case", case_id="LNX",
+                           examiner=EXAMINER, description="suite")
+        eid = case.add_image(disk).id
+        s = imagefs.add_image_fs(case, eid)
+        self.assertEqual(s["state"], "completed")
+        from forensics_workshop.evtree import open_tree
+        tree = open_tree(case, eid)
+        self.assertEqual(tree.read("etc/passwd"), b"root:x:0:0::/root:/bin/sh\n")
+        self.assertTrue(tree.exists("boot/vmlinuz-6.8"))
+        imagefs.close_readers()
 
 
 @unittest.skipUnless(HAVE_E2FS, "mke2fs not installed (Linux tool)")

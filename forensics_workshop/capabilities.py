@@ -263,19 +263,21 @@ _TABLE = (
      "byte group descriptors, inodes with ns times and crtime, extent trees "
      "and the old block maps, inline data, symlinks, htree and inline "
      "directories, deleted names in directory slack, freed inodes, and the "
-     "jbd2 journal — earlier inode versions, deleted ones included. Not yet: "
-     "meta_bg, bigalloc (refused with the reason). Reached through "
-     "`image-fs` / `add-image-fs` for Android images; a Linux disk's ext4 "
-     "volumes on the Disk Image page are still to wire. Tested on images made "
-     "by mke2fs and a kernel mount; not yet met a real phone image."),
+     "jbd2 journal — earlier inode versions, deleted ones included; meta_bg "
+     "and bigalloc layouts. Linux disks (GPT/MBR: root, /boot …) and Android "
+     "images alike, through `image-fs` / `add-image-fs` and the Disk Image "
+     "page's Read ext4 / F2FS. Tested on images made by mke2fs and a kernel "
+     "mount; not yet met a real phone image or a real Linux server's disk."),
     ("f2fs", "F2FS (Android userdata)", 2, "native",
      "forensics_workshop.containers.f2fs", "", "", "planned",
      "Built native 2026-12-07 (A12): superblock + features, both checkpoint "
      "packs, the NAT with its version bitmap and journal, the other NAT copy "
      "as node history, inodes (inline data/dentries, direct/indirect/double "
-     "nodes), freed dentry slots as deleted names. F2FS-compressed files are "
-     "detected and refused (LZ4/zstd not decoded). Tested on images made by "
-     "mkfs.f2fs/sload.f2fs; not yet met a real phone image."),
+     "nodes), freed dentry slots as deleted names; compressed files (LZO, "
+     "LZ4, zstd, LZO-RLE clusters) through the pure-Python decoders in "
+     "decomp/. Tested on images made by mkfs.f2fs/sload.f2fs, compressed "
+     "clusters hand-built to the kernel layout (no kernel-written one yet); "
+     "not yet met a real phone image."),
     ("tsk", "Broad Sleuth Kit filesystem coverage", 2, "native", "", "", "",
      "planned",
      "Filesystems are added natively, one at a time (NTFS, FAT/exFAT, ext4 "
