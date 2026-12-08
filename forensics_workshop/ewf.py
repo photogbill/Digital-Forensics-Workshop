@@ -44,6 +44,7 @@ and declined until it is built.
 
 from __future__ import annotations
 
+import logging
 import os
 import queue
 import struct
@@ -67,6 +68,8 @@ CACHE_CHUNKS = 64              # decompressed chunks kept in memory
 #: blocks of READ_BLOCK, and every chunk a block holds is inflated by one
 #: worker thread straight out of that block (no per-chunk copies)
 READ_BLOCK = 8 << 20
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -141,6 +144,13 @@ def _sections(fh):
             raise EvidenceError("EWF section descriptor is truncated.")
         kind = desc[:16].split(b"\x00", 1)[0].decode("ascii", "replace")
         next_offset, size = struct.unpack_from("<QQ", desc, 16)
+        terminal = kind in ("done", "next") or next_offset == cur
+        if terminal and size < DESC_SIZE:
+            # some writers record the closing section's size as 0 (seen on a
+            # real E01, 2026-12-07); it carries no data, so nothing is lost
+            log.info("EWF %s section with recorded size %d treated as empty",
+                     kind, size)
+            size = DESC_SIZE
         if size < DESC_SIZE or next_offset < 0:
             raise EvidenceError(f"EWF section {kind!r} has an impossible size.")
         yield kind, cur + DESC_SIZE, size - DESC_SIZE

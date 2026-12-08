@@ -939,6 +939,18 @@ def _archive_text(result: dict, survey, members: bool) -> None:
     if survey:
         out("")
         out("-" * 78)
+        pkg = survey.get("package") or {}
+        if pkg.get("is_package") or pkg.get("vendor"):
+            out("DELIVERY PACKAGE")
+            out("-" * 78)
+            if pkg.get("vendor"):
+                out(f"made by / holds: {', '.join(pkg['vendor'])}")
+            for i in pkg.get("inner", []):
+                out(f"  inner: {i['size']:>16,}  {i['name']}"
+                    + (f"  [{i['encrypted']}]" if i["encrypted"] else ""))
+            for line in pkg.get("advice", []):
+                out(f"  >> {line}")
+            out("-" * 78)
         out("ANDROID SURVEY (leads from plan §5 checked against this listing)")
         out("-" * 78)
         out(f"root: {survey['root']['best']!r}")
@@ -1126,6 +1138,8 @@ def cmd_archive_info(args) -> int:
                 return _archive.read_member(args.archive, name, cap=4 << 20)
         survey = _android_cat.survey((m.name for m in result["members"]),
                                      read=reader)
+        survey["package"] = _android_cat.package_notes(result["members"],
+                                                       read=reader)
     if args.json:
         _print({"summary": result["summary"], "android": survey,
                 "members": ([m.as_dict() for m in result["members"]]
@@ -1162,10 +1176,28 @@ def cmd_image_fs(args) -> int:
     if args.json:
         _print(found)
         return 0 if found else 1
-    if not found:
-        print("no file system found (not sparse, not super.img, no partition "
-              "table, no ext4/F2FS at offset 0)")
-        return 1
+    if not any(f["ident"].get("fs") in ("ext4", "f2fs") for f in found):
+        # not an error: say what IS there, and what in DFW reads it
+        from . import partitions
+        from .image import ImageSource
+        print("no ext4 / F2FS file system in this image. What is there:")
+        try:
+            with ImageSource.open(args.image) as src:
+                table = partitions.read_table(src)
+                for p in table.partitions:
+                    if not p.length:
+                        continue
+                    g = partitions.detect_filesystem(src, p.offset, p.length)
+                    print(f"  {p.entry:<10} {g.label:<28} {p.length:>16,} bytes"
+                          + (f"  label {g.volume_label!r}"
+                             if getattr(g, "volume_label", "") else ""))
+        except Exception as exc:              # noqa: BLE001 - reported
+            print(f"  (the image could not be read: {exc})")
+            return 1
+        print("NTFS, FAT and exFAT are read by `add-image` + `image` then "
+              "`ntfs` / `fat` (ATK's Disk Image page: Hash image + read "
+              "partitions, then Parse selected volume).")
+        return 0
     for f in found:
         info = f["info"] or {}
         print(f"{f['name']:<20} {f['ident'].get('fs', '?'):<8} "

@@ -316,3 +316,61 @@ def survey(names, read=None) -> dict:
             "second_level": dict(second.most_common(60)),
             "app_packages": dict(pkgs.most_common()),
             "leads": leads, "databases": dbs, "build_props": builds}
+
+
+# -- delivery packages: a zip that wraps the real extraction --------------------
+
+INNER_EXT = (".zip", ".tar", ".tar.gz", ".tgz", ".tar.zst", ".tar.bz2",
+             ".tar.xz", ".ab", ".7z", ".rar", ".ufdr", ".e01", ".dd", ".img",
+             ".bin", ".raw")
+VENDOR_MARKERS = {".ufd": "Cellebrite UFED", ".ufdx": "Cellebrite UFED",
+                  ".clbe": "Cellebrite (CLBE case)", ".ufdr": "Cellebrite reader"}
+WRAP_MIN = 100 << 20
+
+
+def package_notes(members, read=None) -> dict:
+    """Is this archive a DELIVERY PACKAGE around the real extraction? Seen on
+    every image downloaded 2026-12-07: a vendor zip (often password-
+    protected) holding EXTRACTION_FFS.zip, or a zip holding <serial>_files_
+    full.zip + a keystore dump + a .sha256. `members` are archive Members;
+    `read(name)` reads one small member (for a .sha256) or None."""
+    files = [m for m in members if not m.is_dir]
+    inner, vendor, hashes = [], set(), {}
+    for m in files:
+        low = m.name.lower()
+        for ext, who in VENDOR_MARKERS.items():
+            if low.endswith(ext):
+                vendor.add(who)
+        if low.endswith(INNER_EXT) and m.size >= WRAP_MIN:
+            inner.append({"name": m.name, "size": m.size,
+                          "encrypted": m.encrypted, "method": m.method})
+        if low.endswith(".sha256") and m.size <= 4096 and read is not None \
+                and not m.encrypted:
+            try:
+                text = read(m.name).decode("ascii", "replace")
+                hashes[m.name[:-7]] = text.split()[0] if text.split() else ""
+            except Exception as exc:        # noqa: BLE001 - reported
+                hashes[m.name[:-7]] = f"(unreadable: {exc})"
+        if "keystore" in low:
+            vendor.add("includes an Android keystore dump")
+    enc = sorted({m.encrypted for m in files if m.encrypted})
+    advice = []
+    if inner:
+        big = max(inner, key=lambda x: x["size"])
+        how = ("extract it with 7-Zip using the case password (the package is "
+               f"{'/'.join(enc)}-encrypted)" if big["encrypted"] else
+               "extract it with 7-Zip or Windows")
+        advice.append(f"The phone extraction is INSIDE this package: "
+                      f"{big['name']} ({big['size']:,} bytes). {how[0].upper() + how[1:]}"
+                      ", then point DFW at that file — it is the evidence; "
+                      "this outer zip is only its wrapper.")
+        if big["name"] in hashes:
+            advice.append(f"The package includes its SHA-256: {hashes[big['name']]}"
+                          " — DFW's hash of the extracted file must match it.")
+    if enc and not inner:
+        advice.append(f"Members are {'/'.join(enc)}-encrypted: listed, not "
+                      "read, without the password.")
+    return {"is_package": bool(inner), "inner": inner,
+            "vendor": sorted(vendor), "encryption": enc, "sha256": hashes,
+            "advice": advice}
+

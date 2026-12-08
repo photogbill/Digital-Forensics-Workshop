@@ -109,6 +109,19 @@ class RoundTrip(TempDirCase):
         self.path = self.tmp / "img.E01"
         self.path.write_bytes(build_e01(self.disk))
 
+    def test_a_done_section_recorded_with_size_zero_is_accepted(self):
+        """Seen on a real E01 (2026-12-07): the closing `done` section's size
+        is written as 0. It carries no data; the image must still open."""
+        import struct
+        raw = bytearray(self.path.read_bytes())
+        done = len(raw) - 76
+        self.assertEqual(raw[done:done + 4], b"done")
+        struct.pack_into("<Q", raw, done + 24, 0)
+        p = self.tmp / "done0.E01"
+        p.write_bytes(bytes(raw))
+        with ewf.EwfImage([p]) as img:
+            self.assertEqual(img.read_at(0, img.size), self.disk)
+
     def test_the_signature_is_recognised(self):
         self.assertTrue(ewf._is_ewf_e01(self.path.read_bytes()[:16]))
 

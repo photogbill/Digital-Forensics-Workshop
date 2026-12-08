@@ -208,6 +208,35 @@ class ArchiveSchemas(TempDirCase):
         self.assertTrue(small["skipped"])
 
 
+class DeliveryPackage(TempDirCase):
+
+    def test_wrapper_names_the_inner_extraction_and_its_hash(self):
+        """The shapes of the images downloaded 2026-12-07: a zip holding
+        <serial>_files_full.zip + .sha256 + keystore, and a Cellebrite UFED
+        package (ZipCrypto) holding EXTRACTION_FFS.zip."""
+        M = archive.Member
+        big = 40 << 30
+
+        def m(name, size, enc=""):
+            return M(name, False, size, size, "stored", 0, True, enc, "0", 0,
+                     "")
+        a = catalogue.package_notes(
+            [m("R5_files_full.zip", big), m("R5_files_full.zip.sha256", 64),
+             m("R5_android_keystore.zip", 65536)],
+            read=lambda n: b"abc123  R5_files_full.zip\n")
+        self.assertTrue(a["is_package"])
+        self.assertIn("abc123", " ".join(a["advice"]))
+        self.assertIn("includes an Android keystore dump", a["vendor"])
+        b = catalogue.package_notes(
+            [m("Anne/x/EXTRACTION_FFS 01/EXTRACTION_FFS.zip", big, "zipcrypto"),
+             m("Anne/x/EXTRACTION_FFS 01/EXTRACTION_FFS.ufd", 1367, "zipcrypto"),
+             m("Anne/CLBE/case.clbe", 4 << 20, "zipcrypto")])
+        self.assertIn("Cellebrite UFED", b["vendor"])
+        self.assertIn("case password", b["advice"][0])
+        self.assertFalse(catalogue.package_notes(
+            [m("Dump/data/system/packages.xml", 900)])["is_package"])
+
+
 class ArchiveEvidence(TempDirCase):
 
     def setUp(self):
