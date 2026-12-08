@@ -46,6 +46,9 @@ class AndroidContext:
     users: list = field(default_factory=lambda: ["0"])
     timezone: str = ""
     run_id: str = ""
+    #: the `artefacts.parser` value and working-copy folder — "android", or
+    #: "ios" when the iOS full-file-system parsers reuse this machinery
+    parser: str = PARSER
 
     def full(self, rel: str) -> str:
         return self.root + rel
@@ -106,8 +109,8 @@ def store_rows(ctx: AndroidContext, source_relpath: str, source_sha256: str,
     with _index.session(ctx.case.root) as conn:
         conn.execute("DELETE FROM artefacts WHERE evidence_id = ? AND parser = "
                      "? AND source_relpath = ? AND browser_basis = ?",
-                     (ctx.evidence_id, PARSER, source_relpath,
-                      f"android:{kind}"))
+                     (ctx.evidence_id, ctx.parser, source_relpath,
+                      f"{ctx.parser}:{kind}"))
         conn.executemany(
             "INSERT INTO artefacts (run_id, evidence_id, source_relpath, "
             "source_sha256, parser, artefact, at_utc, at_raw, at_epoch, "
@@ -115,8 +118,9 @@ def store_rows(ctx: AndroidContext, source_relpath: str, source_sha256: str,
             "provenance, row_ref) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
             "?, ?, ?, ?, ?, ?)",
             [(ctx.run_id, ctx.evidence_id, source_relpath, source_sha256,
-              PARSER, r["artefact"], r["at_utc"], r["at_raw"], r["at_epoch"],
-              "", f"android:{kind}", "" if r["user"] is None else
+              ctx.parser, r["artefact"], r["at_utc"], r["at_raw"],
+              r["at_epoch"], "", f"{ctx.parser}:{kind}",
+              "" if r["user"] is None else
               f"user {r['user']}", r["url"], r["title"], str(r["value"]),
               json.dumps(dict(r["detail"], user=r["user"],
                               local_time=ctx.local(r["at_utc"]),
@@ -146,7 +150,7 @@ def copy_db(ctx: AndroidContext, rel: str, n: int, problems: list):
     from ..extract import copy_within_case
     full = ctx.full(rel)
     name = rel.rsplit("/", 1)[-1]
-    work = ctx.case.path("extracted", ctx.evidence_id, "android", ctx.run_id,
+    work = ctx.case.path("extracted", ctx.evidence_id, ctx.parser, ctx.run_id,
                          f"{n:04d}-{name}")
     merged = work / "merged" / name
     main = work / "main-only" / name
@@ -270,7 +274,7 @@ def parse_db(run: Run, rel: str, kind: str, parse, *, needs=(),
         r.setdefault("provenance", "db")
     rows = label_provenance(rows, main_rows, sidecars)
     ctx.case.custody.record(
-        "artefacts.android.source", actor=ctx.case.actor(),
+        f"artefacts.{ctx.parser}.source", actor=ctx.case.actor(),
         target=f"{ctx.evidence_id}:{ctx.full(rel)}", hashes=hashes,
         detail={"kind": kind, "rows": len(rows), "sidecars": sidecars,
                 "run_id": ctx.run_id,

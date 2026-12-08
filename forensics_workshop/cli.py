@@ -56,6 +56,9 @@
     python -m forensics_workshop archive-info  ARCHIVE [--members] [--json] [--no-android]
     python -m forensics_workshop archive-schemas ARCHIVE [--match REGEX ...] [--rows N] [--json]
     python -m forensics_workshop image-fs IMAGE [--json]
+    python -m forensics_workshop ios-profile CASE E001 --examiner NAME [--root PREFIX]   (iOS full file system)
+    python -m forensics_workshop ios-parse CASE E001 --examiner NAME
+    python -m forensics_workshop ios-artefacts CASE E001 --examiner NAME [--kind imessage]
     python -m forensics_workshop decompress-info FILE   (zstd / lz4 / lzop / gzip / bzip2 / xz: read-only)
     python -m forensics_workshop add-image-fs CASE E004 --examiner NAME [--fs userdata ...] [--mount data/]
     python -m forensics_workshop add-archive   CASE ARCHIVE --examiner NAME [--label TEXT]
@@ -1221,6 +1224,45 @@ def cmd_image_fs(args) -> int:
     return 0
 
 
+def cmd_ios_profile(args) -> int:
+    _log_to_stderr()
+    from .ios import profile as _ios_profile
+    case = _open(args)
+    prof = _ios_profile.build_profile(case, args.evidence, root=args.root,
+                                      progress=_progress)
+    _print({k: v for k, v in prof.items() if k != "containers"}
+           | {"containers": {k: sorted(v)[:40] for k, v in
+                             prof["containers"].items()}})
+    return 0
+
+
+def cmd_ios_parse(args) -> int:
+    _log_to_stderr()
+    from .ios import artefacts as _ios
+    case = _open(args)
+    summary = _ios.parse_ios(case, args.evidence, progress=_progress)
+    _print({k: summary[k] for k in ("run_id", "state", "rows",
+                                    "by_provenance", "timings_s",
+                                    "groups_failed")}
+           | {"problems": summary["problems"][:50],
+              "found_not_parsed": summary["found_not_parsed"],
+              "locked": summary["locked"]})
+    return 0 if summary["state"] == "completed" else 1
+
+
+def cmd_ios_artefacts(args) -> int:
+    from .ios import artefacts as _ios
+    case = _open(args)
+    rows, total = _ios.list_ios(case, args.evidence, artefact=args.kind,
+                                search=args.search, limit=args.limit)
+    for r in rows:
+        print(f"{r['at_utc'] or '(no time)':28} {r['provenance']:11} "
+              f"{r['artefact']:18} {(r['title'] or '')[:34]:34} "
+              f"{(r['value'] or '')[:70]}".rstrip())
+    print(f"\n{len(rows)} shown of {total}")
+    return 0
+
+
 def cmd_decompress_info(args) -> int:
     _log_to_stderr()
     from .decomp.inspect import describe_file
@@ -1696,6 +1738,18 @@ def build_parser() -> argparse.ArgumentParser:
     ifs.add_argument("image")
     ifs.add_argument("--json", action="store_true")
     ifs.set_defaults(fn=cmd_image_fs)
+    ip = with_case("ios-profile", cmd_ios_profile, "an iOS full file system: "
+                   "root, iOS version, device, app containers, lock state",
+                   evidence=True)
+    ip.add_argument("--root", default=None, help="override the iOS root")
+    with_case("ios-parse", cmd_ios_parse, "parse an iOS full file system "
+              "(Messages incl. attributedBody, calls, contacts, Safari; lists "
+              "every other store found)", evidence=True)
+    ia = with_case("ios-artefacts", cmd_ios_artefacts, "list parsed iOS "
+                   "rows", evidence=True)
+    ia.add_argument("--kind", default="")
+    ia.add_argument("--search", default="")
+    ia.add_argument("--limit", type=int, default=200)
     dci = sub.add_parser("decompress-info", help="what is inside a zstd / "
                          "lz4 / lzop / gzip / bzip2 / xz file: format, sizes, "
                          "content hashes and type (in memory; writes nothing)")

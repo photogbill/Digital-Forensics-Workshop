@@ -335,6 +335,19 @@ _TABLE = (
      "timestamp kept raw beside its decoded value with the epoch named. In "
      "progress: more iOS artefacts (locations, notes) and Android dumps. "
      "Native from SQLite, plists and protobuf."),
+    ("ios-ffs", "iOS full file system extractions (Cellebrite / GrayKey "
+     "style ZIP, TAR or folder)", 3, "native", "forensics_workshop.ios", "",
+     "", "planned",
+     "Started 2026-12-07 (DFW_ios_ffs_ingestion.md I1-I2): the iOS root in "
+     "any vendor wrapping, iOS version and device, every app's random-UUID "
+     "container mapped to its bundle id, a lock-state sign; Messages "
+     "(iMessage/SMS/RCS, text from attributedBody when the text column is "
+     "empty, group chats, tapbacks, edited/unsent, attachments at their real "
+     "paths), calls, contacts, Safari — WAL provenance and deleted-row "
+     "recovery shared with Android. Every other store found (KnowledgeC, "
+     "Biome, Photos, routined, PowerLog, Screen Time, Notes, WhatsApp, "
+     "keychain …) is listed as found-not-parsed with its phase. Tested on a "
+     "synthetic file system; not yet met a real iPhone extraction."),
     ("registry", "Registry hives (SAM, SYSTEM, SOFTWARE, SECURITY, NTUSER, "
      "UsrClass, Amcache)", 4, "native", "forensics_workshop.registry", "", "",
      "planned",
